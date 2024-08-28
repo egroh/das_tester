@@ -1,0 +1,16 @@
+[package]
+name = "das-tester"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+rust_kzg_blst = { git = "https://github.com/sifraitech/rust-kzg.git", package = "rust-kzg-blst" }
+kzg = { git = "https://github.com/sifraitech/rust-kzg.git", package = "kzg", features = ["rand"] }
+# fast_danksharding = {git = "https://github.com/ingonyama-zk/fast-danksharding", package = "fast-danksharding"}
+fast_danksharding = { path = "fast-danksharding/fast-danksharding", package="fast-danksharding"}
+criterion = "0.5.1"
+rand = "0.8.5"
+
+[[bench]]
+name = "testbench"
+harness = false
