@@ -1,18 +1,21 @@
 use criterion::Criterion;
-use das_tester::danktesting::main_flow;
-use das_tester::rust_kzg_eip4844::bench_eip_4844_;
+// use das_tester::danktesting::main_flow;
+use das_tester::das_executor::bench_testing;
+use das_tester::rust_kzg_eip4844::RustKZG4844;
 
 fn main() {
 
     // main_flow();
     // panic!("Fun");
 
+    let das_scheme = RustKZG4844 {};
+
+    bench_testing(&das_scheme);
+
     let mut criterion = Criterion::default().sample_size(10);
 
-    // Call the benches function, assuming this is the function you're testing
-    bench_eip_4844_(&mut criterion);
+    //bench_eip_4844_(&mut criterion);
 
-    // Call final_summary and ensure it doesn't panic
     criterion.final_summary();
 
     println!("fun")
