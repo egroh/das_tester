@@ -75,7 +75,7 @@ pub fn get_test_set_path() -> String {
     data_root_path
 }
 
-fn point_from_xy1_be_limbs(value: &[u32]) -> Point {
+pub fn point_from_xy1_be_limbs(value: &[u32]) -> Point {
     let l = value.len();
     assert_eq!(l, 2 * BASE_LIMBS, "length must be 2 * {}", BASE_LIMBS);
     let mut value = value.to_vec();

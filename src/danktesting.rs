@@ -24,6 +24,9 @@ pub fn main_flow() {
     //TODO: now S is preprocessed, copy preprocessing here
     let S = get_debug_data_points_proj_xy1_vec("S.csv", 2 * M_POINTS);
 
+    let root_1 = tf_u[1];
+    let root_w_2 = tf_w[1];
+
     let mut q_ = Vec::<Vec<Point>>::new();
     const l: usize = 16;
     println!("loaded test data, processing...");
