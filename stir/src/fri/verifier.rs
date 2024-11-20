@@ -4,6 +4,7 @@ use ark_crypto_primitives::{
     merkle_tree::Config,
     sponge::{Absorb, CryptographicSponge},
 };
+use ark_crypto_primitives::merkle_tree::MerkleTree;
 use ark_ff::{batch_inversion, FftField, PrimeField};
 use ark_poly::{EvaluationDomain, Polynomial};
 
@@ -33,7 +34,7 @@ where
     type FullParameter = FullParameters<F, MerkleConfig, FSConfig>;
     type Commitment = Commitment<MerkleConfig>;
     type Proof = Proof<F, MerkleConfig>;
-
+    type Opening = Opening<F, MerkleConfig>;
     fn new(parameters: Parameters<F, MerkleConfig, FSConfig>) -> Self {
         Self {
             parameters: parameters.into(),
@@ -224,5 +225,38 @@ where
 
         // Proof of work
         utils::proof_of_work_verify(&mut sponge, self.parameters.pow_bits, proof.pow_nonce)
+    }
+
+    fn verify_opening(
+        &self,
+        opening: &Opening<F, MerkleConfig>,  // The opening proof to verify
+        indices: Vec<usize>,  // The indices to verify the openings at
+        merkle_tree: &MerkleTree<MerkleConfig>,  // The expected Merkle root
+    ) -> bool {
+        // Check if the Merkle root matches
+        if opening.merkle_tree.root() != merkle_tree.root() {
+            return false;
+        }
+
+        // Loop through each index and proof
+        for (i, &index) in indices.iter().enumerate() {
+            let proof = &opening.opening_proofs[i];  // Get the Merkle path for this opening
+            let eval = &opening.evals[i];            // Get the evaluation for this index
+
+            // We now need to verify the Merkle proof using the parameters available in `self`.
+            if !proof
+                .verify(
+                    &self.parameters.leaf_hash_params,        // Hashing parameters for leaves
+                    &self.parameters.two_to_one_params,       // Hashing parameters for internal nodes
+                    &opening.merkle_tree.root(),              // Merkle root (commitment)
+                    eval,                  // The claimed evaluation
+                )
+                .unwrap_or(false)  // Ensure it unwraps correctly, if not return false
+            {
+                return false;
+            }
+        }
+
+        true
     }
 }

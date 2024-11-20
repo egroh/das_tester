@@ -2,6 +2,7 @@ use ark_crypto_primitives::{
     merkle_tree::{Config, MerkleTree},
     sponge::{Absorb, CryptographicSponge},
 };
+use ark_crypto_primitives::merkle_tree::Path;
 use ark_ff::{FftField, PrimeField};
 use ark_poly::{univariate::DensePolynomial, EvaluationDomain, Polynomial};
 use derivative::Derivative;
@@ -19,8 +20,8 @@ use crate::{domain::Domain, parameters::Parameters};
 pub struct Witness<F: FftField, MerkleConfig: Config> {
     pub(crate) domain: Domain<F>,
     pub(crate) polynomial: DensePolynomial<F>,
-    pub(crate) merkle_tree: MerkleTree<MerkleConfig>,
-    pub(crate) folded_evals: Vec<Vec<F>>,
+    pub merkle_tree: MerkleTree<MerkleConfig>,
+    pub folded_evals: Vec<Vec<F>>,
 }
 
 pub struct FriProver<F, MerkleConfig, FSConfig>
@@ -46,6 +47,7 @@ where
     type Commitment = Commitment<MerkleConfig>;
     type Witness = Witness<F, MerkleConfig>;
     type Proof = Proof<F, MerkleConfig>;
+    type Opening = Opening<F, MerkleConfig>;
 
     fn new(parameters: Parameters<F, MerkleConfig, FSConfig>) -> Self {
         Self::new_full(parameters.into())
@@ -241,6 +243,28 @@ where
             commitments,
             round_proofs,
             pow_nonce: utils::proof_of_work(&mut sponge, self.parameters.pow_bits),
+        }
+    }
+
+    fn open_commitment(
+        &self,
+        witness: &Witness<F, MerkleConfig>,
+        indices: Vec<usize>,  // The indices where we want to open
+    ) -> Opening<F, MerkleConfig> {
+        let mut evals = Vec::new();
+        let mut opening_proofs = Vec::new();
+
+        for &index in &indices {
+            // Generate a Merkle proof for this evaluation
+            let proof = witness.merkle_tree.generate_proof(index).unwrap();
+            evals.push(witness.folded_evals[index].clone());
+            opening_proofs.push(proof);
+        }
+
+        Opening {
+            merkle_tree: witness.merkle_tree.clone(),
+            opening_proofs,
+            evals,
         }
     }
 }

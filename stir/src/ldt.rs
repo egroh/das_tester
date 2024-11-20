@@ -1,8 +1,10 @@
 use ark_crypto_primitives::{merkle_tree::Config, sponge::CryptographicSponge};
+use ark_crypto_primitives::merkle_tree::MerkleTree;
 use ark_ff::FftField;
 use ark_poly::univariate::DensePolynomial;
 use ark_serialize::CanonicalSerialize;
-
+use crate::fri::common::Opening;
+use crate::fri::prover::{Witness};
 use crate::parameters::Parameters;
 
 pub trait LowDegreeTest<F, MerkleConfig, FSConfig>
@@ -47,12 +49,20 @@ where
     type Witness: Clone;
     type Proof;
 
+    type Opening;
+
     fn new(parameters: Parameters<F, MerkleConfig, FSConfig>) -> Self;
     fn new_full(full_parameters: Self::FullParameter) -> Self;
 
     fn commit(&self, polynomial: DensePolynomial<F>) -> (Self::Commitment, Self::Witness);
 
     fn prove(&self, witness: Self::Witness) -> Self::Proof;
+
+    fn open_commitment(
+        &self,
+        witness: &Self::Witness,
+        indices: Vec<usize>,  // The indices where we want to open
+    ) -> Self::Opening;
 }
 
 pub trait Verifier<F, MerkleConfig, FSConfig>
@@ -68,8 +78,16 @@ where
 
     type Proof: CanonicalSerialize;
 
+    type Opening;
     fn new(parameters: Parameters<F, MerkleConfig, FSConfig>) -> Self;
     fn new_full(full_parameters: Self::FullParameter) -> Self;
 
     fn verify(&self, commitment: &Self::Commitment, proof: &Self::Proof) -> bool;
+
+    fn verify_opening(
+        &self,
+        opening: &Self::Opening,  // The opening proof to verify
+        indices: Vec<usize>,  // The indices to verify the openings at
+        merkle_tree: &MerkleTree<MerkleConfig>,  // The expected Merkle root
+    ) -> bool;
 }

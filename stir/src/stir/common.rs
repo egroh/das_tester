@@ -1,4 +1,4 @@
-use ark_crypto_primitives::merkle_tree::{Config, MultiPath};
+use ark_crypto_primitives::merkle_tree::{Config, MerkleTree, MultiPath, Path};
 use ark_ff::FftField;
 use ark_poly::univariate::DensePolynomial;
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
@@ -19,6 +19,11 @@ pub struct Proof<F: FftField, MerkleConfig: Config> {
     pub(crate) pow_nonce: Option<usize>,
 }
 
+pub struct Opening<F: FftField, MerkleConfig: Config> {
+    pub(crate) merkle_tree: MerkleTree<MerkleConfig>,
+    pub(crate) opening_proofs: Vec<Path<MerkleConfig>>, // Proofs for each opening point
+    pub(crate) evals: Vec<F>,  // Evaluations corresponding to the openings
+}
 #[derive(Debug, Clone, CanonicalSerialize, CanonicalDeserialize)]
 pub struct RoundProof<F: FftField, MerkleConfig: Config> {
     pub(crate) g_root: MerkleConfig::InnerDigest,

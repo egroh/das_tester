@@ -1,5 +1,9 @@
 use std::time::Instant;
-
+use ark_crypto_primitives::crh::sha256::digest::Digest;
+use ark_crypto_primitives::crh::sha256::Sha256;
+use ark_crypto_primitives::merkle_tree::MerkleTree;
+use ark_crypto_primitives::sponge::Absorb;
+use ark_ff::Field;
 use ark_poly::{univariate::DensePolynomial, DenseUVPolynomial};
 use ark_serialize::CanonicalSerialize;
 
@@ -23,13 +27,13 @@ use clap::Parser;
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 struct Args {
-    #[arg(short = 'l', long, default_value = "128")]
+    #[arg(short = 'l', long, default_value = "12")]
     security_level: usize,
 
-    #[arg(short = 'p', long, default_value = "106")]
+    #[arg(short = 'p', long, default_value = "10")]
     protocol_security_level: usize,
 
-    #[arg(short = 'd', long, default_value = "20")]
+    #[arg(short = 'd', long, default_value = "10")]
     initial_degree: usize,
 
     #[arg(short = 'f', long, default_value = "6")]
@@ -38,7 +42,7 @@ struct Args {
     #[arg(short = 'r', long, default_value = "2")]
     rate: usize,
 
-    #[arg(long = "reps", default_value = "1000")]
+    #[arg(long = "reps", default_value = "10")]
     verifier_repetitions: usize,
 
     #[arg(long = "sk", default_value = "16")]
@@ -69,7 +73,7 @@ fn main() {
     let fiat_shamir_config: Blake3Config = fs::blake3::default_fs_config();
 
     // STIR
-    {
+   /* {
         println!("=========================================");
         println!("STIR");
         let (leaf_hash_params, two_to_one_params) =
@@ -112,7 +116,7 @@ fn main() {
         dbg!(verifier_hashes);
         HashCounter::reset();
     }
-
+*/
     //FRI
     {
         println!("=========================================");
@@ -137,10 +141,10 @@ fn main() {
         Fri::display(params.clone());
 
         let fri_prover_time = Instant::now();
-        let (prover, verifier) = Fri::instantiate(params);
+        let (prover, verifier) = Fri::instantiate(params.clone());
         let (commitment, witness) = prover.commit(poly);
 
-        let proof = prover.prove(witness);
+        let proof = prover.prove(witness.clone());
         dbg!(fri_prover_time.elapsed());
         dbg!(proof.serialized_size(ark_serialize::Compress::Yes));
         let prover_hashes = HashCounter::get();
@@ -156,5 +160,11 @@ fn main() {
         let verifier_hashes = HashCounter::get() / reps;
         dbg!(verifier_hashes);
         HashCounter::reset();
+
+        let indices = vec![0];
+        let opening = prover.open_commitment(&witness, indices.clone());
+        let opening_verified = verifier.verify_opening(&opening, indices, &opening.merkle_tree);
+        println!("Opening verified: {opening_verified}");
     }
+
 }

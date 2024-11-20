@@ -2,6 +2,7 @@ use ark_crypto_primitives::{
     merkle_tree::Config,
     sponge::{Absorb, CryptographicSponge},
 };
+use ark_crypto_primitives::merkle_tree::MerkleTree;
 use ark_ff::{batch_inversion, FftField, PrimeField};
 use ark_poly::{univariate::DensePolynomial, EvaluationDomain, Polynomial, Radix2EvaluationDomain};
 
@@ -94,6 +95,7 @@ where
     type FullParameter = FullParameters<F, MerkleConfig, FSConfig>;
     type Commitment = Commitment<MerkleConfig>;
     type Proof = Proof<F, MerkleConfig>;
+    type Opening = Opening<F, MerkleConfig>;
 
     fn new(parameters: Parameters<F, MerkleConfig, FSConfig>) -> Self {
         Self {
@@ -208,6 +210,10 @@ where
         folded_answers
             .into_iter()
             .all(|(point, value)| proof.final_polynomial.evaluate(&point) == value)
+    }
+
+    fn verify_opening(&self, opening: &Self::Opening, indices: Vec<usize>, merkle_tree: &MerkleTree<MerkleConfig>) -> bool {
+        todo!()
     }
 }
 

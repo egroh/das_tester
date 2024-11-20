@@ -62,6 +62,7 @@ where
     type Commitment = Commitment<MerkleConfig>;
     type Witness = Witness<F, MerkleConfig>;
     type Proof = Proof<F, MerkleConfig>;
+    type Opening = Opening<F, MerkleConfig>;
 
     fn new(parameters: Parameters<F, MerkleConfig, FSConfig>) -> Self {
         Self::new_full(parameters.into())
@@ -170,6 +171,10 @@ where
             queries_to_final,
             pow_nonce,
         }
+    }
+
+    fn open_commitment(&self, witness: &Witness<F, MerkleConfig>, indices: Vec<usize>) -> Opening<F, MerkleConfig> {
+        todo!()
     }
 }
 
