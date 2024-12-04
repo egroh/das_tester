@@ -6,11 +6,12 @@ use ::fast_danksharding::{matrix::*, utils::*, *};
 use ::fast_danksharding::icicle_utils::field::BaseField;
 use ::fast_danksharding::icicle_utils::field::{Scalar, SCALAR_LIMBS};
 use ::fast_danksharding::icicle_utils::utils::u64_vec_to_u32_vec;
-use kzg::eip_4844::{blob_to_kzg_commitment_rust, compute_blob_kzg_proof_rust, verify_blob_kzg_proof_rust};
-use kzg::{FFTSettings, Fr, G1Affine, G1Fp, G1GetFp, KZGSettings, Poly, DAS, G1, G2};
+use kzg::eip_4844::verify_blob_kzg_proof_rust;
+use kzg::{FFTSettings, Fr, G1GetFp, KZGSettings, Poly};
 
 
 use crate::schemes::DASScheme;
+use rust_kzg_blst::types::fft_settings::FsFFTSettings;
 use rust_kzg_blst::types::{
     fr::FsFr,
     g1::FsG1
@@ -18,7 +19,6 @@ use rust_kzg_blst::types::{
     kzg_settings::FsKZGSettings
     ,
 };
-use rust_kzg_blst::types::fft_settings::FsFFTSettings;
 
 fn u64_to_u32(input: [u64; 6]) -> [u32; 12] {
     input
@@ -31,7 +31,9 @@ fn u64_to_u32(input: [u64; 6]) -> [u32; 12] {
 
 pub struct CudaKZG4844 {}
 impl DASScheme for CudaKZG4844 {
-    fn prove(&self, blobs: &Vec<Vec<FsFr>>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>) {
+    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>) {
+
+        /*
 
         let n_rows = blobs.len();
         let n_cols = blobs[0].len();
@@ -81,6 +83,7 @@ impl DASScheme for CudaKZG4844 {
                 assert_eq!(a,b);
             }
         }
+        */
 /*
         let commitments: Vec<FsG1> = ext_blobs
             .iter()
@@ -96,6 +99,7 @@ impl DASScheme for CudaKZG4844 {
             .map(|(blob, commitment)| compute_blob_kzg_proof_rust(blob, commitment, ts).unwrap())
             .collect();
 */
+        /*
         let ext_blobs_c: Vec<Scalar> = from_limbs(
             ext_blobs.iter()
                 .flat_map(|blob| {
@@ -108,6 +112,7 @@ impl DASScheme for CudaKZG4844 {
             SCALAR_LIMBS,
             Scalar::from_limbs_be
         );
+        */
 
         let d_in: Vec<Scalar> = from_limbs(
             blobs.iter()
@@ -122,22 +127,22 @@ impl DASScheme for CudaKZG4844 {
             Scalar::from_limbs_be
         );
 
-        let N_ROWS = blobs.len();
-        let M_POINTS = blobs[0].len();
+        let n_rows = blobs.len();
+        let m_points = blobs[0].len();
 
         // assert_eq!(d_in.len() * SCALAR_LIMBS, N_ROWS * blobs[0].len() / 4);
 
-        let SRS: Vec<icicle_utils::field::Point> = ts.secret_g1.iter().map(|point| {
+        let srs: Vec<icicle_utils::field::Point> = ts.secret_g1.iter().map(|point| {
             icicle_utils::field::Point {
                 x: BaseField::from_limbs(&u64_vec_to_u32_vec(&point.x().0.l)),
                 y: BaseField::from_limbs(&u64_vec_to_u32_vec(&point.y().0.l)),
                 z: BaseField::from_limbs(&u64_vec_to_u32_vec(&point.z().0.l)),
             }
         }).collect();
-        let u_set = FsFFTSettings::new(N_ROWS.ilog2() as usize + 1).unwrap();
-        let w_set = FsFFTSettings::new(M_POINTS.ilog2() as usize + 1).unwrap();
+        let u_set = FsFFTSettings::new(n_rows.ilog2() as usize + 1).unwrap();
+        let w_set = FsFFTSettings::new(m_points.ilog2() as usize + 1).unwrap();
 
-        let tf_u = from_limbs(u_set.expanded_roots_of_unity.iter().take(N_ROWS)
+        let tf_u = from_limbs(u_set.expanded_roots_of_unity.iter().take(n_rows)
                                   .flat_map(|element| {
                                       element.to_bytes()
                                           .chunks_exact(4)
@@ -145,7 +150,7 @@ impl DASScheme for CudaKZG4844 {
                                   })
                                   .collect(), SCALAR_LIMBS, Scalar::from_limbs_be);
 
-        let tf_w = from_limbs(w_set.expanded_roots_of_unity.iter().take(M_POINTS)
+        let tf_w = from_limbs(w_set.expanded_roots_of_unity.iter().take(m_points)
                                   .flat_map(|element| {
                                       element.to_bytes()
                                           .chunks_exact(4)
@@ -162,10 +167,10 @@ impl DASScheme for CudaKZG4844 {
         }).collect();
         */
 
-        let S = vec![SRS.clone(); 2].concat();
+        let s = vec![srs.clone(); 2].concat();
 
         let mut q_ = Vec::<Vec<Point>>::new();
-        const l: usize = 16;
+        const L: usize = 16;
         // println!("loaded test data, processing...");
 
         //TODO: branches and many steps can be parallel
@@ -174,45 +179,45 @@ impl DASScheme for CudaKZG4844 {
         let pre_time = Instant::now();
 
         //C_rows = INTT_rows(D_in)
-        intt_batch(&mut c_rows, M_POINTS, 0);
+        intt_batch(&mut c_rows, m_points, 0);
 
         //[s] = SRS 1x4096
 
-        debug_assert!(SRS[0].to_ark_affine().is_on_curve());
-        let s_affine: Vec<_> = SRS.iter().map(|p| p.to_affine()).collect();
+        debug_assert!(srs[0].to_ark_affine().is_on_curve());
+        let s_affine: Vec<_> = srs.iter().map(|p| p.to_affine()).collect();
         // debug_assert!(s_affine[0].to_ark().is_on_curve());
         // println!("pre-branch {:0.3?}", pre_time.elapsed());
 
         ////////////////////////////////
         // println!("Branch 1");
         ////////////////////////////////
-        let br1_time = Instant::now();
+        // let br1_time = Instant::now();
 
         // K0 = MSM_rows(C_rows) (256x1)
-        let K0 = msm_batch(&vec![s_affine; N_ROWS].concat(), &c_rows, N_ROWS, 0);
+        let k0 = msm_batch(&vec![s_affine; n_rows].concat(), &c_rows, n_rows, 0);
         // println!("K0 {:0.3?}", br1_time.elapsed());
 
 
         // B0 = ECINTT_col(K0) N_ROWS x 1 (256x1)
-        let mut B0 = K0.clone();
-        iecntt_batch(&mut B0, N_ROWS, 0);
+        let mut b0 = k0.clone();
+        iecntt_batch(&mut b0, n_rows, 0);
         // println!("B0 {:0.3?}", br1_time.elapsed());
 
 
         // B1 = MUL_col(B0, [1 u u^2 ...]) N_ROWS x 1 (256x1)
-        let mut B1 = B0.clone();
-        multp_vec(&mut B1, &tf_u, 0);
+        let mut b1 = b0.clone();
+        multp_vec(&mut b1, &tf_u, 0);
         // println!("B1 {:0.3?}", br1_time.elapsed());
 
 
         // K1 = ECNTT_col(B1) N_ROWS x 1 (256x1)
-        let mut K1 = B1;
-        ecntt_batch(&mut K1, N_ROWS, 0);
+        let mut k1 = b1;
+        ecntt_batch(&mut k1, n_rows, 0);
         // println!("K1 {:0.3?}", br1_time.elapsed());
 
 
         // K = [K0, K1]  // 2*N_ROWS x 1 (512x1 commitments)
-        let K = [K0, K1].concat();
+        let k = [k0, k1].concat();
         // println!("K {:0.3?}", br1_time.elapsed());
 
         // println!("Branch1 {:0.3?}", br1_time.elapsed());
@@ -220,82 +225,82 @@ impl DASScheme for CudaKZG4844 {
         ////////////////////////////////
         // println!("Branch 2");
         ////////////////////////////////
-        let br2_time = Instant::now();
+        // let br2_time = Instant::now();
 
         // C = INTT_cols(C_rows) 256x4096 col
-        let mut C: Vec<_> = rows_to_cols_flatten(&c_rows, M_POINTS);
-        intt_batch(&mut C, N_ROWS, 0);
-        let C = rows_to_cols_flatten(&C, N_ROWS);
+        let mut c: Vec<_> = rows_to_cols_flatten(&c_rows, m_points);
+        intt_batch(&mut c, n_rows, 0);
+        let c = rows_to_cols_flatten(&c, n_rows);
         // println!("C {:0.3?}", br2_time.elapsed());
 
 
         // C0 = MUL_cols(C, [1 w w^2 ...]) 256x4096
-        let mut C0 = C.clone();
-        mult_sc_batch_vec(&mut C0, &tf_w, 0);
+        let mut c0 = c.clone();
+        mult_sc_batch_vec(&mut c0, &tf_w, 0);
         // println!("C0 {:0.3?}", br2_time.elapsed());
 
 
         // C2 = MUL_rows(C, [1 u u^2 ...]) 256x4096
-        let mut C2 = rows_to_cols_flatten(&C, M_POINTS);
-        mult_sc_batch_vec(&mut C2, &tf_u, 0);
-        let C2 = rows_to_cols_flatten(&C2, N_ROWS);
+        let mut c2 = rows_to_cols_flatten(&c, m_points);
+        mult_sc_batch_vec(&mut c2, &tf_u, 0);
+        let c2 = rows_to_cols_flatten(&c2, n_rows);
         // println!("C2 {:0.3?}", br2_time.elapsed());
 
 
         //E0 = NTT_rows(C0) 256x4096
-        let mut E0: Vec<_> = C0;
-        ntt_batch(&mut E0, M_POINTS, 0);
+        let mut e0: Vec<_> = c0;
+        ntt_batch(&mut e0, m_points, 0);
         // println!("E0 {:0.3?}", br2_time.elapsed());
 
 
         //E1 = MUL_rows(E0, [1 u u^2 ...]) 256x4096
-        let mut E1 = rows_to_cols_flatten(&E0, M_POINTS);
-        mult_sc_batch_vec(&mut E1, &tf_u, 0);
-        let E1 = rows_to_cols_flatten(&E1, N_ROWS);
+        let mut e1 = rows_to_cols_flatten(&e0, m_points);
+        mult_sc_batch_vec(&mut e1, &tf_u, 0);
+        let e1 = rows_to_cols_flatten(&e1, n_rows);
         // println!("E1 {:0.3?}", br2_time.elapsed());
 
 
         // E2 = NTT_rows(C2) 256x4096
-        let mut E2: Vec<_> = C2;
-        ntt_batch(&mut E2, M_POINTS, 0);
+        let mut e2: Vec<_> = c2;
+        ntt_batch(&mut e2, m_points, 0);
         // println!("E2 {:0.3?}", br2_time.elapsed());
 
 
         //D_rows = NTT_cols(E0) 256x4096
-        let mut D_rows = rows_to_cols_flatten(&E0, M_POINTS);
-        ntt_batch(&mut D_rows, N_ROWS, 0);
-        let D_rows = rows_to_cols_flatten(&D_rows, N_ROWS);
+        let mut d_rows = rows_to_cols_flatten(&e0, m_points);
+        ntt_batch(&mut d_rows, n_rows, 0);
+        let d_rows = rows_to_cols_flatten(&d_rows, n_rows);
 
 
         // D_both = NTT_cols(E1) 256x4096
-        let mut D_both = rows_to_cols_flatten(&E1, M_POINTS);
-        ntt_batch(&mut D_both, N_ROWS, 0);
-        let D_both = rows_to_cols_flatten(&D_both, N_ROWS);
+        let mut d_both = rows_to_cols_flatten(&e1, m_points);
+        ntt_batch(&mut d_both, n_rows, 0);
+        let d_both = rows_to_cols_flatten(&d_both, n_rows);
 
 
-        // D_cols = NTT_cols(E2) 256x4096
-        let mut D_cols = rows_to_cols_flatten(&E2, M_POINTS);
-        ntt_batch(&mut D_cols, N_ROWS, 0);
-        let D_cols = rows_to_cols_flatten(&D_cols, N_ROWS);
+        // d_cols = NTT_cols(E2) 256x4096
+        let mut d_cols = rows_to_cols_flatten(&e2, m_points);
+        ntt_batch(&mut d_cols, n_rows, 0);
+        let d_cols = rows_to_cols_flatten(&d_cols, n_rows);
 
 
-        //D_b4rbo = INTERLEAVE_cols( [D_in; D_cols], [D_rows; D_both] ) 512x8192
-        let D_b4rbo = interleave_cols(
+        //d_b4rbo = INTERLEAVE_cols( [D_in; d_cols], [D_rows; D_both] ) 512x8192
+        let d_b4rbo = interleave_cols(
             &[
-                split_vec_to_matrix(&d_in, M_POINTS),
-                split_vec_to_matrix(&D_cols, M_POINTS),
+                split_vec_to_matrix(&d_in, m_points),
+                split_vec_to_matrix(&d_cols, m_points),
             ]
                 .concat(),
             &[
-                split_vec_to_matrix(&D_rows, M_POINTS),
-                split_vec_to_matrix(&D_both, M_POINTS),
+                split_vec_to_matrix(&d_rows, m_points),
+                split_vec_to_matrix(&d_both, m_points),
             ]
                 .concat(),
         );
 
 
-        //D = RBO_cols(D_b4rbo) 512x8192
-        let D = D_b4rbo
+        //D = RBO_cols(d_b4rbo) 512x8192
+        let d = d_b4rbo
             .iter()
             .map(|row| list_to_reverse_bit_order(row))
             .collect::<Vec<_>>();
@@ -451,7 +456,7 @@ impl DASScheme for CudaKZG4844 {
         for i in (0..n_rows) {
             for j in (0..n_cols) {
                 let a = d_in[i * M_POINTS + j];
-                let b = D_b4rbo[i][j * 2];
+                let b = d_b4rbo[i][j * 2];
                 assert_eq!(a,b);
             }
         }
@@ -464,7 +469,7 @@ impl DASScheme for CudaKZG4844 {
             }
         }
 
-        let c_cuda = extract_submatrix_vec(&D_b4rbo, 0, 0);
+        let c_cuda = extract_submatrix_vec(&d_b4rbo, 0, 0);
         let c_rust = extract_submatrix(&ext_blobs_c, 0, 0, M_POINTS*2);
 
         println!("rust");
@@ -474,7 +479,7 @@ impl DASScheme for CudaKZG4844 {
 
         for i in (0..N_ROWS) {
             for j in (0..2*M_POINTS) {
-                let a = D_b4rbo[i][j];
+                let a = d_b4rbo[i][j];
                 let b = ext_blobs_c[i * (M_POINTS*2) + j];
                 assert_eq!(a, b);
             }
@@ -486,44 +491,44 @@ impl DASScheme for CudaKZG4844 {
         ////////////////////////////////
         // println!("Branch 3");
 
-        let D_b4rbo_flat = D_b4rbo.concat();
-        let mut d0 = vec![S.clone(); 2 * N_ROWS].concat();
-        let mut d1 = vec![Point::infinity(); (2 * N_ROWS) * (2 * M_POINTS / l)];
+        let d_b4rbo_flat = d_b4rbo.concat();
+        let mut d0 = vec![s.clone(); 2 * n_rows].concat();
+        let mut d1 = vec![Point::infinity(); (2 * n_rows) * (2 * m_points / L)];
 
         ////////////////////////////////
         let br3_time = Instant::now();
-        multp_vec(&mut d0, &D_b4rbo_flat, 0);
+        multp_vec(&mut d0, &d_b4rbo_flat, 0);
         // println!("mult batch d0 {:0.3?}", br3_time.elapsed());
 
 
-        addp_vec(&mut d1, &d0, 2 * N_ROWS, 2 * M_POINTS, l, 0);
+        addp_vec(&mut d1, &d0, 2 * n_rows, 2 * m_points, L, 0);
         // println!("add batch d0 + d1 {:0.3?}", br3_time.elapsed());
 
 
         let mut delta0: Vec<_> = d1;
         //delta0 = ECINTT_row(d1) 1x512
-        iecntt_batch(&mut delta0, 2 * N_ROWS, 0);
+        iecntt_batch(&mut delta0, 2 * n_rows, 0);
         // println!("iecntt batch for delta0 {:0.3?}", br3_time.elapsed());
 
 
-        delta0.chunks_mut(2 * N_ROWS).for_each(|delta0_i| {
+        delta0.chunks_mut(2 * n_rows).for_each(|delta0_i| {
             // delta1 = delta0 << 256 1x512
-            let delta1_i = [&delta0_i[N_ROWS..], &vec![Point::infinity(); N_ROWS]].concat();
+            let delta1_i = [&delta0_i[n_rows..], &vec![Point::infinity(); n_rows]].concat();
             q_.push(delta1_i);
         });
 
         let mut delta1: Vec<_> = q_.into_iter().flatten().collect();
 
         //q[mu] = ECNTT_row(delta1) 1x512
-        ecntt_batch(&mut delta1, 2 * N_ROWS, 0);
+        ecntt_batch(&mut delta1, 2 * n_rows, 0);
         // println!("ecntt batch for delta1 {:0.3?}", br3_time.elapsed());
 
-        let q_ = split_vec_to_matrix(&delta1, 2 * N_ROWS);
+        let q_ = split_vec_to_matrix(&delta1, 2 * n_rows);
 
 
         // println!("final check");
 
-        let P = q_
+        let p = q_
             .iter()
             .map(|row| list_to_reverse_bit_order(&row.clone()))
             .collect::<Vec<_>>()

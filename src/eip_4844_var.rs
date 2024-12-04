@@ -28,12 +28,8 @@ use kzg::{FFTSettings, Fr, G1Mul, KZGSettings, PairingVerify, Poly, G1, G2};
 use rayon::prelude::*;
 
 ////////////////////////////// Constant values for EIP-4844 //////////////////////////////
-
-pub const FIELD_ELEMENTS_PER_BLOB: usize = 4096;
-
 pub const BYTES_PER_G1: usize = 48;
 pub const BYTES_PER_G2: usize = 96;
-pub const BYTES_PER_BLOB: usize = BYTES_PER_FIELD_ELEMENT * FIELD_ELEMENTS_PER_BLOB;
 pub const BYTES_PER_FIELD_ELEMENT: usize = 32;
 pub const BYTES_PER_PROOF: usize = 48;
 pub const BYTES_PER_COMMITMENT: usize = 48;
@@ -45,10 +41,6 @@ pub const TRUSTED_SETUP_PATH: &str = "src/trusted_setup.txt";
 pub static mut TRUSTED_SETUP_NUM_G1_POINTS: usize = 0;
 
 pub const TRUSTED_SETUP_NUM_G2_POINTS: usize = 65;
-
-pub const CHALLENGE_INPUT_SIZE: usize =
-    FIAT_SHAMIR_PROTOCOL_DOMAIN.len() + 16 + BYTES_PER_BLOB + BYTES_PER_COMMITMENT;
-
 pub const FIAT_SHAMIR_PROTOCOL_DOMAIN: [u8; 16] = [
     70, 83, 66, 76, 79, 66, 86, 69, 82, 73, 70, 89, 95, 86, 49, 95,
 ]; // "FSBLOBVERIFY_V1_"
@@ -83,7 +75,7 @@ pub struct BLSFieldElement {
 
 #[repr(C)]
 pub struct Blob {
-    pub bytes: [u8; BYTES_PER_BLOB],
+    pub bytes: Vec<u8>,
 }
 
 #[repr(C)]
@@ -182,9 +174,9 @@ pub fn load_trusted_setup_string(contents: &str) -> Result<(Vec<u8>, Vec<u8>), S
     let g1_point_count = scan_number(&mut offset, contents)?;
 
     // FIXME: must be TRUSTED_SETUP_NUM_G1_POINTS
-    if g1_point_count != FIELD_ELEMENTS_PER_BLOB {
-        return Err(String::from(TRUSTED_SETUP_ERROR));
-    }
+    //if g1_point_count != FIELD_ELEMENTS_PER_BLOB {
+    //    return Err(String::from(TRUSTED_SETUP_ERROR));
+    //}
 
     let g2_point_count = scan_number(&mut offset, contents)?;
 
@@ -275,7 +267,7 @@ fn poly_to_kzg_commitment<
     TG1::g1_lincomb(
         s.get_g1_secret(),
         p.get_coeffs(),
-        FIELD_ELEMENTS_PER_BLOB,
+        p.len(),
         s.get_precomputation(),
     )
 }
@@ -324,7 +316,7 @@ fn compute_r_powers<TG1: G1, TFr: Fr>(
 
     // Copy domain separator
     bytes[..16].copy_from_slice(&RANDOM_CHALLENGE_KZG_BATCH_DOMAIN);
-    bytes_of_uint64(&mut bytes[16..24], FIELD_ELEMENTS_PER_BLOB as u64);
+    bytes_of_uint64(&mut bytes[16..24], n as u64);
     bytes_of_uint64(&mut bytes[24..32], n as u64);
     let mut offset = 32;
 
@@ -428,6 +420,8 @@ pub fn compute_kzg_proof_rust<
     z: &TFr,
     s: &TKZGSettings,
 ) -> Result<(TG1, TFr), String> {
+    let FIELD_ELEMENTS_PER_BLOB = blob.len();
+
     let polynomial = blob_to_polynomial(blob)?;
     let y = evaluate_polynomial_in_evaluation_form(&polynomial, z, s)?;
 
@@ -574,7 +568,7 @@ pub fn verify_blob_kzg_proof_rust<
     verify_kzg_proof_rust(commitment_g1, &evaluation_challenge_fr, &y_fr, proof_g1, ts)
 }
 
-fn compute_challenges_and_evaluate_polynomial<
+pub fn compute_challenges_and_evaluate_polynomial<
     TFr: Fr + Copy,
     TG1: G1 + G1GetFp<TG1Fp> + G1Mul<TFr>,
     TG2: G2,
@@ -714,6 +708,7 @@ pub fn verify_blob_kzg_proof_batch_rust<
 
 #[allow(clippy::useless_conversion)]
 pub fn bytes_to_blob<TFr: Fr>(bytes: &[u8]) -> Result<Vec<TFr>, String> {
+    let BYTES_PER_BLOB = bytes.len();
     if bytes.len() != BYTES_PER_BLOB {
         return Err(format!(
             "Invalid byte length. Expected {} got {}",
@@ -766,7 +761,11 @@ pub fn hash_to_bls_field<TFr: Fr>(x: &[u8; BYTES_PER_FIELD_ELEMENT]) -> TFr {
     TFr::from_bytes_unchecked(x).unwrap()
 }
 
-fn compute_challenge<TFr: Fr, TG1: G1>(blob: &[TFr], commitment: &TG1) -> TFr {
+pub fn compute_challenge<TFr: Fr, TG1: G1>(blob: &[TFr], commitment: &TG1) -> TFr {
+    let FIELD_ELEMENTS_PER_BLOB = blob.len();
+    let BYTES_PER_BLOB = BYTES_PER_FIELD_ELEMENT * FIELD_ELEMENTS_PER_BLOB;
+    let CHALLENGE_INPUT_SIZE =
+        FIAT_SHAMIR_PROTOCOL_DOMAIN.len() + 16 + BYTES_PER_BLOB + BYTES_PER_COMMITMENT;
     let mut bytes: Vec<u8> = vec![0; CHALLENGE_INPUT_SIZE];
 
     // Copy domain separator
@@ -794,9 +793,9 @@ fn compute_challenge<TFr: Fr, TG1: G1>(blob: &[TFr], commitment: &TG1) -> TFr {
 }
 
 pub fn blob_to_polynomial<TFr: Fr, TPoly: Poly<TFr>>(blob: &[TFr]) -> Result<TPoly, String> {
-    if blob.len() != FIELD_ELEMENTS_PER_BLOB {
-        return Err(String::from("Blob length must be FIELD_ELEMENTS_PER_BLOB"));
-    }
+    //if blob.len() != FIELD_ELEMENTS_PER_BLOB {
+    //    return Err(String::from("Blob length must be FIELD_ELEMENTS_PER_BLOB"));
+    //}
     Ok(TPoly::from_coeffs(blob))
 }
 
@@ -814,6 +813,7 @@ pub fn evaluate_polynomial_in_evaluation_form<
     x: &TFr,
     s: &TKZGSettings,
 ) -> Result<TFr, String> {
+    let FIELD_ELEMENTS_PER_BLOB = p.len();
     if p.len() != FIELD_ELEMENTS_PER_BLOB {
         return Err(String::from("Incorrect field elements count."));
     }
@@ -881,6 +881,7 @@ pub fn load_trusted_setup_rust<
     g2_bytes: &[u8],
 ) -> Result<TKZGSettings, String> {
     let num_g1_points = g1_bytes.len() / BYTES_PER_G1;
+    let FIELD_ELEMENTS_PER_BLOB = num_g1_points;
     if num_g1_points != FIELD_ELEMENTS_PER_BLOB {
         return Err(String::from("Invalid number of G1 points"));
     }

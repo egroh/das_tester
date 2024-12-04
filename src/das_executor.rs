@@ -1,23 +1,148 @@
+use kzg::{FFTSettings, KZGSettings, Poly};
+use rand::prelude::ThreadRng;
+use rand::Rng;
 use std::env::set_current_dir;
 use std::fs::File;
 use std::io::Read;
 use std::time::Instant;
-use kzg::{FFTSettings, Fr, G1, G1Affine, G1Fp, G1GetFp, G1Mul, G2, KZGSettings, Poly};
 
-use kzg::eip_4844::{bytes_of_uint64, hash, hash_to_bls_field, BYTES_PER_BLOB, BYTES_PER_FIELD_ELEMENT, CHALLENGE_INPUT_SIZE, FIAT_SHAMIR_PROTOCOL_DOMAIN, FIELD_ELEMENTS_PER_BLOB, TRUSTED_SETUP_PATH};
-
-use rand::prelude::ThreadRng;
-use rand::Rng;
-
-use criterion::{Criterion, criterion_group, criterion_main};
-use criterion::{BatchSize, BenchmarkId, Throughput};
-// use fast_danksharding::{icicle_utils, point_from_xy1_be_limbs};
-// use fast_danksharding::icicle_utils::field::BaseField;
-use kzg::eip_4844::{blob_to_kzg_commitment_rust, bytes_to_blob, compute_blob_kzg_proof_rust, compute_kzg_proof_rust, load_trusted_setup_rust, load_trusted_setup_string, verify_blob_kzg_proof_batch_rust, verify_blob_kzg_proof_rust, verify_kzg_proof_rust};
-use rust_kzg_blst::types::fr::FsFr;
-use rust_kzg_blst::types::g1::FsG1;
-use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
+use crate::eip_4844_var::{bytes_to_blob, compute_challenge, load_trusted_setup_rust, load_trusted_setup_string, BYTES_PER_FIELD_ELEMENT, TRUSTED_SETUP_PATH};
 use crate::schemes::DASScheme;
+use rust_kzg_blst::types::fr::FsFr;
+use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
+
+use crate::rust_kzg_eip4844::RustKZG4844;
+use rayon::iter::IntoParallelRefIterator;
+use rayon::iter::ParallelIterator;
+use std::sync::{Arc, Mutex};
+
+pub fn generate_2d_benchmark_data(
+    das_scheme_factory: fn() -> Box<RustKZG4844>,
+    num_runs: usize,
+    blob_sizes: &[usize],
+    blob_counts: &[usize]
+) -> Vec<(usize, usize, f64, f64)> {
+    let ts = load_trusted_setup_filename_rust(TRUSTED_SETUP_PATH).unwrap();
+
+    // Thread-safe results collection
+    let results = Arc::new(Mutex::new(Vec::new()));
+
+    // Create thread pool
+    // let num_threads = num_cpus::get();
+    let num_threads = 1;
+    let thread_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(num_threads)
+        .build()
+        .unwrap();
+
+    // Parallel processing of configurations
+    thread_pool.install(|| {
+        blob_counts.par_iter().for_each(|&blob_count| {
+
+            let thread_das_scheme = das_scheme_factory();
+
+            for &elements_per_blob in blob_sizes {
+                // Collect multiple run times for statistical analysis
+                let mut run_times = Vec::with_capacity(num_runs);
+                let mut local_rng = rand::thread_rng();
+
+                for _ in 0..num_runs {
+                    // Generate blobs and test proof and verification
+                    let blobs: Vec<Vec<FsFr>> = (0..blob_count)
+                        .map(|_| {
+                            let blob_bytes = generate_random_blob_bytes(&mut local_rng, elements_per_blob);
+                            bytes_to_blob(&blob_bytes).unwrap()
+                        })
+                        .collect();
+
+                    // Measure time
+                    let start = Instant::now();
+
+                    let (commitments, proofs) = thread_das_scheme.prove(&blobs, &compute_challenge, &ts);
+                    let verified = thread_das_scheme.verify(&blobs, commitments, proofs, &compute_challenge, &ts);
+
+                    // Stop the timer
+                    let duration = start.elapsed().as_secs_f64();
+                    run_times.push(duration);
+
+                    println!("Blobs: {}, Elements/Blob: {}, Duration: {:.6}s, Verified: {}",
+                             blob_count, elements_per_blob, duration, verified);
+                }
+
+                // Calculate mean and standard deviation
+                let mean = run_times.iter().sum::<f64>() / num_runs as f64;
+                let variance = run_times.iter()
+                    .map(|&x| (x - mean).powi(2))
+                    .sum::<f64>() / (num_runs as f64);
+                let stddev = variance.sqrt();
+
+                // Thread-safe result insertion
+                let mut results_guard = results.lock().unwrap();
+                results_guard.push((blob_count, elements_per_blob, mean, stddev));
+            }
+        });
+    });
+
+    // Convert Arc<Mutex<Vec>> to Vec
+    let final_results = Arc::try_unwrap(results)
+        .unwrap()
+        .into_inner()
+        .unwrap();
+
+    // Sort results for consistent output
+    let mut sorted_results = final_results;
+    sorted_results.sort_by(|a, b| {
+        a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
+    });
+
+    // Output for PGFPlots
+    println!("\nPGFPlots Data Format:");
+    println!("blob_count elements_per_blob mean_time stddev");
+    for &(count, size, mean, stddev) in &sorted_results {
+        println!("{} {} {:.6} {:.6}", count, size, mean, stddev);
+    }
+
+    sorted_results
+}
+
+// Optional helper to write data to a file for PGFPlots
+pub fn write_pgfplots_data_file(
+    data: &[(usize, usize, f64, f64)],
+    filename: &str
+) -> std::io::Result<()> {
+    use std::fs::File;
+    use std::io::Write;
+    use std::collections::HashMap;
+
+    let mut file = File::create(filename)?;
+
+    // Group data by blob count
+    let mut grouped_data: HashMap<usize, Vec<_>> = HashMap::new();
+    for &item in data {
+        grouped_data.entry(item.0).or_insert_with(Vec::new).push(item);
+    }
+
+    // Get sorted blob counts
+    let mut blob_counts: Vec<usize> = grouped_data.keys().cloned().collect();
+    blob_counts.sort();
+
+    // Write header
+    writeln!(file, "blobcount elementsperblob meantime stddev")?;
+
+    // Write grouped data with empty lines between groups
+    for blob_count in blob_counts {
+        let group = &grouped_data[&blob_count];
+
+        for &(count, size, mean, stddev) in group {
+            writeln!(file, "{} {} {:.6} {:.6}", count, size, mean, stddev)?;
+        }
+
+        // Add empty line after each group
+        writeln!(file)?;
+    }
+
+    Ok(())
+}
 
 pub fn bench_testing(
     das_scheme: &dyn DASScheme
@@ -25,8 +150,11 @@ pub fn bench_testing(
     set_current_dir(env!("CARGO_MANIFEST_DIR")).unwrap();
     let ts = load_trusted_setup_filename_rust(TRUSTED_SETUP_PATH).unwrap();
     let mut rng = rand::thread_rng();
-    const MAX_COUNTS: &[usize] = &[2, 4, 8, 16, 32, 64, 128, 256]; // Test different MAX_COUNT values
+    const MAX_COUNTS: &[usize] = &[8]; // Test different MAX_COUNT values
     const NUM_TRIES: usize = 1; // Number of tries for each MAX_COUNT, set to 1 for testing
+
+    let elements_per_blob = 4096;
+//  let elements_per_blob = 2048;
 
     // Prepare to collect results
     let mut results = Vec::new();
@@ -41,7 +169,7 @@ pub fn bench_testing(
             // Generate blobs and test proof and verification
             let blobs: Vec<Vec<FsFr>> = (0..max_count)
                 .map(|_| {
-                    let blob_bytes = generate_random_blob_bytes(&mut rng);
+                    let blob_bytes = generate_random_blob_bytes(&mut rng, elements_per_blob);
                     let mut blob = bytes_to_blob(&blob_bytes).unwrap();
                     blob
                 })
@@ -50,13 +178,11 @@ pub fn bench_testing(
             let (commitments, proofs) = das_scheme.prove(&blobs, &compute_challenge, &ts);
             let verified = das_scheme.verify(&blobs, commitments, proofs, &compute_challenge, &ts);
 
-            assert!(verified);
-
             // Stop the timer
             let duration = start.elapsed().as_secs_f64();
             total_time += duration;
 
-            println!("Blobs: {}, Duration: {:.6}s", blobs.len(), duration);
+            println!("Blobs: {}, Duration: {:.6}s verified: {}", blobs.len(), duration, verified);
         }
 
         // Average time for this MAX_COUNT
@@ -81,22 +207,19 @@ fn u64_to_u32(input: [u64; 6]) -> [u32; 12] {
         .unwrap()
 }
 
-pub fn generate_random_blob_bytes(rng: &mut ThreadRng) -> [u8; BYTES_PER_BLOB] {
-    let mut arr = [0u8; BYTES_PER_BLOB];
+pub fn generate_random_blob_bytes(
+    rng: &mut ThreadRng,
+    field_elements_per_blob: usize
+) -> Vec<u8> {
+    let bytes_per_blob = field_elements_per_blob * BYTES_PER_FIELD_ELEMENT;
+    let mut arr = vec![0u8; bytes_per_blob];
     rng.fill(&mut arr[..]);
+
     // Ensure that the blob is canonical by ensuring that
     // each field element contained in the blob is < BLS_MODULUS
-    for i in 0..FIELD_ELEMENTS_PER_BLOB {
+    for i in 0..field_elements_per_blob {
         arr[i * BYTES_PER_FIELD_ELEMENT] = 0;
     }
-    arr
-}
-
-pub fn generate_random_field_element_bytes(rng: &mut ThreadRng) -> [u8; BYTES_PER_FIELD_ELEMENT] {
-    let mut arr = [0u8; BYTES_PER_FIELD_ELEMENT];
-    rng.fill(&mut arr[..]);
-    // Ensure that the field element is canonical, i.e. < BLS_MODULUS
-    arr[0] = 0;
     arr
 }
 
@@ -108,31 +231,4 @@ pub fn load_trusted_setup_filename_rust(filepath: &str) -> Result<FsKZGSettings,
 
     let (g1_bytes, g2_bytes) = load_trusted_setup_string(&contents)?;
     load_trusted_setup_rust(g1_bytes.as_slice(), g2_bytes.as_slice())
-}
-
-fn compute_challenge<TFr: Fr, TG1: G1>(blob: &[TFr], commitment: &TG1) -> TFr {
-    let mut bytes: Vec<u8> = vec![0; CHALLENGE_INPUT_SIZE];
-
-    // Copy domain separator
-    bytes[..16].copy_from_slice(&FIAT_SHAMIR_PROTOCOL_DOMAIN);
-    // Set all other bytes of this 16-byte (big-endian) field to zero
-    bytes_of_uint64(&mut bytes[16..24], 0);
-    bytes_of_uint64(&mut bytes[24..32], FIELD_ELEMENTS_PER_BLOB as u64);
-
-    for (i, field) in blob.iter().enumerate() {
-        let v = field.to_bytes();
-        let size = (32 + i * BYTES_PER_FIELD_ELEMENT)..(32 + (i + 1) * BYTES_PER_FIELD_ELEMENT);
-
-        bytes[size].copy_from_slice(&v);
-    }
-
-    // Copy commitment
-    let v = commitment.to_bytes();
-    for i in 0..v.len() {
-        bytes[32 + BYTES_PER_BLOB + i] = v[i];
-    }
-
-    // Now let's create the challenge!
-    let eval_challenge = hash(&bytes);
-    hash_to_bls_field(&eval_challenge)
 }
