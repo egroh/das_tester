@@ -1,4 +1,4 @@
-use crate::eip_4844_var::{blob_to_kzg_commitment_rust, compute_blob_kzg_proof_rust, verify_blob_kzg_proof_rust};
+use crate::schemes::eip_4844_var::{blob_to_kzg_commitment_rust, compute_blob_kzg_proof_rust, verify_blob_kzg_proof_rust};
 use kzg::{FFTSettings, Fr, Poly, DAS};
 
 

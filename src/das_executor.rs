@@ -6,12 +6,12 @@ use std::fs::File;
 use std::io::Read;
 use std::time::Instant;
 
-use crate::eip_4844_var::{bytes_to_blob, compute_challenge, load_trusted_setup_rust, load_trusted_setup_string, BYTES_PER_FIELD_ELEMENT, TRUSTED_SETUP_PATH};
+use crate::schemes::eip_4844_var::{bytes_to_blob, compute_challenge, load_trusted_setup_rust, load_trusted_setup_string, BYTES_PER_FIELD_ELEMENT, TRUSTED_SETUP_PATH};
 use crate::schemes::DASScheme;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
 
-use crate::rust_kzg_eip4844::RustKZG4844;
+use crate::schemes::rust_kzg_eip4844::RustKZG4844;
 use rayon::iter::IntoParallelRefIterator;
 use rayon::iter::ParallelIterator;
 use std::sync::{Arc, Mutex};
