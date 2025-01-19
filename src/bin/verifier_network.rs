@@ -1,0 +1,101 @@
+use clap::Parser;
+use das_tester::das_executor::load_trusted_setup_filename_rust;
+use das_tester::network::ControlMessage;
+use das_tester::network::{receive_message, send_message, NetworkMessage, VerifierMetrics};
+use das_tester::schemes::eip_4844_var::{compute_challenge, TRUSTED_SETUP_PATH};
+use das_tester::schemes::rust_kzg_eip4844::RustKZG4844;
+use das_tester::schemes::DASScheme;
+use std::env::set_current_dir;
+use std::process::exit;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
+// verifier_main.rs
+use tokio::net::{TcpListener, TcpStream};
+
+
+#[derive(Parser)]
+struct Args {
+    #[arg(short, long, default_value = "127.0.0.1:8080")]
+    address: String,
+}
+/// Handles a single connection to the verifier.
+///
+/// Receives messages, processes them, and sends responses.
+///
+/// # Arguments
+/// * `stream` - The TCP stream for the connection.
+/// * `das_scheme` - The DAS scheme instance for proof verification.
+/// * `ts` - The trusted setup used for verification.
+async fn handle_connection(
+    mut stream: TcpStream,
+    ts: FsKZGSettings,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    loop {
+        match receive_message(&mut stream).await? {
+            NetworkMessage::ProofPackage(package) => {
+                // Record time the full message was received
+                let receive_time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+
+                let das_scheme = RustKZG4844 {};
+
+                // Verify
+                let start_verify = Instant::now();
+                let blobs = package.blobs_as_fsfr()?;
+                let commitments = package.commitments_as_fsg1()?;
+                let proofs = package.proofs_as_fsg1()?;
+
+                let verified = das_scheme.verify(&blobs, commitments, proofs, &compute_challenge, &ts);
+                let verification_time = start_verify.elapsed().as_secs_f64();
+
+                // Send metrics back
+                let verifier_metrics = VerifierMetrics {
+                    verification_time,
+                    receive_time,
+                };
+
+                send_message(&mut stream, NetworkMessage::VerifierMetrics(verifier_metrics)).await?;
+                println!("Verified: {}, Time: {:.2}s", verified, verification_time);
+            }
+            NetworkMessage::ControlMessage(control) => match control {
+                ControlMessage::CloseConnection => {
+                    println!("Closing connection with {}", stream.peer_addr()?);
+                    return Ok(());
+                }
+                ControlMessage::ShutdownVerifier => {
+                    println!("Shutting down verifier");
+                    exit(0);
+                }
+            },
+            _ => {
+                eprintln!("Unexpected message type");
+            }
+        }
+    }
+}
+
+/// Main function for the verifier.
+///
+/// The verifier waits for incoming connections, receives proof packages, verifies them, and sends back metrics.
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args = Args::parse();
+    println!("Verifier listening on {}", args.address);
+
+    set_current_dir(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let ts = load_trusted_setup_filename_rust(TRUSTED_SETUP_PATH)?;
+
+    let listener = TcpListener::bind(&args.address).await?;
+
+    loop {
+        let (stream, addr) = listener.accept().await?;
+        println!("Connection established with {}", addr);
+
+        let ts = ts.clone();
+
+        tokio::spawn(async move {
+            if let Err(e) = handle_connection(stream, ts).await {
+                eprintln!("Error handling connection: {}", e);
+            }
+        });
+    }
+}
