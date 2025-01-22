@@ -30,6 +30,7 @@ pub enum ControlMessage {
 pub struct VerifierMetrics {
     pub verification_time: f64,
     pub receive_time: u128,
+    pub verified: bool,
 }
 
 /// Contains metrics data for performance measurements.
@@ -43,9 +44,7 @@ pub struct VerifierMetrics {
 /// - `total_time`: Total time for the complete operation (in seconds).
 #[derive(Encode, Decode, Debug)]
 pub struct Metrics {
-    pub blob_count: usize,
     pub generation_time: f64,
-    pub proof_size: usize,
     pub verification_time: f64,
     pub transmission_time: f64,
     pub total_time: f64,

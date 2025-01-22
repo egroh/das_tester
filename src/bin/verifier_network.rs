@@ -51,6 +51,7 @@ async fn handle_connection(
                 let verifier_metrics = VerifierMetrics {
                     verification_time,
                     receive_time,
+                    verified,
                 };
 
                 send_message(&mut stream, NetworkMessage::VerifierMetrics(verifier_metrics)).await?;
