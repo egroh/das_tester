@@ -6,11 +6,12 @@ use ::fast_danksharding::{matrix::*, utils::*, *};
 use ::fast_danksharding::icicle_utils::field::BaseField;
 use ::fast_danksharding::icicle_utils::field::{Scalar, SCALAR_LIMBS};
 use ::fast_danksharding::icicle_utils::utils::u64_vec_to_u32_vec;
-use kzg::eip_4844::verify_blob_kzg_proof_rust;
+use blst::{blst_fp, blst_p1};
 use kzg::{FFTSettings, Fr, G1GetFp, KZGSettings, Poly};
 
 
-use crate::schemes::DASScheme;
+use crate::schemes::rust_kzg_eip4844::FsFrShardedBlobs;
+use crate::schemes::{rust_kzg_eip4844, DASScheme};
 use rust_kzg_blst::types::fft_settings::FsFFTSettings;
 use rust_kzg_blst::types::{
     fr::FsFr,
@@ -19,7 +20,8 @@ use rust_kzg_blst::types::{
     kzg_settings::FsKZGSettings
     ,
 };
-
+use stir::ark_std::iterable::Iterable;
+/*
 fn u64_to_u32(input: [u64; 6]) -> [u32; 12] {
     input
         .iter()
@@ -28,10 +30,11 @@ fn u64_to_u32(input: [u64; 6]) -> [u32; 12] {
         .try_into()
         .unwrap()
 }
+*/
 
 pub struct CudaKZG4844 {}
-impl DASScheme for CudaKZG4844 {
-    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>) {
+impl DASScheme<FsFrShardedBlobs> for CudaKZG4844 {
+    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
 
         /*
 
@@ -132,13 +135,17 @@ impl DASScheme for CudaKZG4844 {
 
         // assert_eq!(d_in.len() * SCALAR_LIMBS, N_ROWS * blobs[0].len() / 4);
 
-        let srs: Vec<icicle_utils::field::Point> = ts.secret_g1.iter().map(|point| {
-            icicle_utils::field::Point {
+        let srs: Vec<Point> = ts.secret_g1.iter().map(|point| {
+            Point {
                 x: BaseField::from_limbs(&u64_vec_to_u32_vec(&point.x().0.l)),
                 y: BaseField::from_limbs(&u64_vec_to_u32_vec(&point.y().0.l)),
                 z: BaseField::from_limbs(&u64_vec_to_u32_vec(&point.z().0.l)),
             }
         }).collect();
+        // SRS must be the length of the blob length, therefore we resize as necessary.
+        // Note that this breaks the calculation
+        let srs = resize_to_power_of_two(srs, m_points);
+
         let u_set = FsFFTSettings::new(n_rows.ilog2() as usize + 1).unwrap();
         let w_set = FsFFTSettings::new(m_points.ilog2() as usize + 1).unwrap();
 
@@ -167,6 +174,7 @@ impl DASScheme for CudaKZG4844 {
         }).collect();
         */
 
+        // make s simply the srs concatenated with itself, this is definitely wrong but allows us to make some computations
         let s = vec![srs.clone(); 2].concat();
 
         let mut q_ = Vec::<Vec<Point>>::new();
@@ -519,7 +527,7 @@ impl DASScheme for CudaKZG4844 {
 
         let mut delta1: Vec<_> = q_.into_iter().flatten().collect();
 
-        //q[mu] = ECNTT_row(delta1) 1x512
+        //q[mu] = ECNTT_row(>) 1x512
         ecntt_batch(&mut delta1, 2 * n_rows, 0);
         // println!("ecntt batch for delta1 {:0.3?}", br3_time.elapsed());
 
@@ -534,6 +542,8 @@ impl DASScheme for CudaKZG4844 {
             .collect::<Vec<_>>()
             .to_vec();
 
+
+
         //final assertion
         // println!("Branch3 {:0.3?}", br3_time.elapsed());
         /*
@@ -545,14 +555,105 @@ impl DASScheme for CudaKZG4844 {
 //        assert_ne!(P[12][23], Point::zero()); //dummy check
         // println!("success !!!", );
 
-        (vec![], vec![])
+        let d_out = d.iter().map(|row| scalars_to_fsfrs(row)).collect();
+        let k_out = points_to_fsg1(k);
+        let p_out = points_to_fsg1(delta1);
+        (k_out, p_out, FsFrShardedBlobs { content: d_out})
     }
 
-    fn verify(&self, blobs: &Vec<Vec<FsFr>>, commitments: Vec<FsG1>, proofs: Vec<FsG1>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
-        blobs.iter()
-            .zip(commitments.iter().zip(proofs.iter()))
-            .all(|(blob, (commitment, proof))| {
-                verify_blob_kzg_proof_rust(blob, commitment, proof, ts).unwrap()
-            })
+    fn verify(&self, sharded_data: &FsFrShardedBlobs, commitments: Vec<FsG1>, proofs: Vec<FsG1>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
+        rust_kzg_eip4844::verify(&sharded_data.content, commitments, proofs, challenge_function, ts)
     }
+
+    fn bytes_in_sharded_data(&self, sharded_data: &FsFrShardedBlobs) -> usize {
+        rust_kzg_eip4844::bytes_in_sharded_data(&sharded_data.content)
+    }
+}
+
+fn resize_to_power_of_two<T: Clone>(mut arr: Vec<T>, target_len: usize) -> Vec<T> {
+    assert!(target_len.is_power_of_two(), "Target length must be a power of two");
+
+    while arr.len() < target_len {
+        arr = [arr.clone(), arr.clone()].concat(); // Double the length
+    }
+
+    while arr.len() > target_len {
+        arr.truncate(arr.len() / 2); // Halve the length
+    }
+
+    arr
+}
+
+/// Convert a slice of `Scalar` into a flat `Vec<FsFr>`.
+///
+/// Each `Scalar` is converted by:
+///   1) Getting its little-endian limbs (`scalar.limbs()`).
+///   2) Reversing them to obtain big-endian order.
+///   3) Converting each `u32` to 4 big-endian bytes.
+///   4) Concatenating into 32 bytes and calling `FsFr::from_bytes`.
+pub fn scalars_to_fsfrs(scalars: &[Scalar]) -> Vec<FsFr> {
+    scalars
+        .iter()
+        .map(|scalar| {
+            // 1) limbs() -> little-endian
+            let mut le_limbs = scalar.limbs();
+
+            // 2) Reverse them to get big-endian
+            le_limbs.reverse();
+
+            // 3) Convert each `u32` to big-endian bytes, flatten to 32 bytes
+            let bytes = le_limbs
+                .iter()
+                .flat_map(|limb| limb.to_be_bytes().into_iter())  // 4 bytes each
+                .collect::<Vec<u8>>(); // => 32 bytes total
+
+            // 4) Convert the 32 bytes back to `FsFr`
+            FsFr::from_bytes(&bytes)
+                .expect("Invalid scalar bytes for FsFr")
+        })
+        .collect()
+}
+
+fn regroup_fsfrs(fsfrs: Vec<FsFr>, blob_size: usize) -> Vec<Vec<FsFr>> {
+    fsfrs
+        .chunks(blob_size)
+        .map(|chunk| chunk.to_vec())
+        .collect()
+}
+
+/// Re-chunk `[u32; 12]` back into `[u64; 6]`.
+///
+/// This is the inverse of whatever `u64_vec_to_u32_vec(...)` was doing:
+///  - If that pushed `(x as u32)` first, then `((x >> 32) as u32)` second,
+///    we must do the reverse here.
+fn u32_limbs_to_u64_array(limbs_32: &[u32; 12]) -> [u64; 6] {
+    let mut limbs_64 = [0u64; 6];
+    for i in 0..6 {
+        let lo = limbs_32[2 * i] as u64;
+        let hi = limbs_32[2 * i + 1] as u64;
+        limbs_64[i] = lo | (hi << 32);
+    }
+    limbs_64
+}
+
+/// Convert a slice of `Point {x,y,z}` into a `Vec<FsG1>`.
+pub fn points_to_fsg1(points: Vec<Point>) -> Vec<FsG1> {
+    points
+        .iter()
+        .map(|pt| {
+            // Each base field has 12 x u32 => convert to 6 x u64
+            let x64 = u32_limbs_to_u64_array(&pt.x.s);
+            let y64 = u32_limbs_to_u64_array(&pt.y.s);
+            let z64 = u32_limbs_to_u64_array(&pt.z.s);
+
+            // Fill in the blst_fp fields
+            let px = blst_fp { l: x64 };
+            let py = blst_fp { l: y64 };
+            let pz = blst_fp { l: z64 };
+
+            // Construct the projective point
+            let p1 = blst_p1 { x: px, y: py, z: pz };
+            FsG1(p1)
+        })
+        .collect()
 }

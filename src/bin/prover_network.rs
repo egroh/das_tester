@@ -1,17 +1,19 @@
+use bincode::{config, Decode, Encode};
 use clap::Parser;
 use das_tester::das_executor::{generate_2d_benchmark_data, load_trusted_setup_filename_rust};
 use das_tester::network::ControlMessage::ShutdownVerifier;
 use das_tester::network::NetworkMessage::ControlMessage;
-use das_tester::network::{receive_message, send_message, Metrics, NetworkMessage, ProofPackage};
+use das_tester::network::{receive_message, send_message, Metrics, NetworkMessage, ProofPackage, SizeMetrics, TimeMetrics, DAS_SCHEME_FACTORY};
 use das_tester::schemes::eip_4844_var::{compute_challenge, TRUSTED_SETUP_PATH};
-use das_tester::schemes::rust_kzg_eip4844::RustKZG4844;
 use das_tester::schemes::DASScheme;
-use kzg::{Fr, G1};
+use kzg::eip_4844::BYTES_PER_G1;
+use kzg::G1;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
 use std::env::set_current_dir;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use stir::ark_std::iterable::Iterable;
 use tokio::net::TcpStream;
 use tokio::runtime::Runtime;
 
@@ -21,8 +23,8 @@ struct Args {
     address: String,
 }
 
-fn network_prove_verify(
-    das_scheme: &RustKZG4844,
+fn network_prove_verify<D: Encode + Decode>(
+    das_scheme: &dyn DASScheme<D>,
     blobs: &Vec<Vec<FsFr>>,
     ts: &FsKZGSettings,
     stream: &Arc<Mutex<TcpStream>>,
@@ -30,20 +32,14 @@ fn network_prove_verify(
     let start_total = Instant::now();
     let start_gen = Instant::now();
 
-    let (commitments, proofs) = das_scheme.prove(&blobs, &compute_challenge, &ts);
+    let (commitments, proofs, sharded_data) = das_scheme.prove(&blobs, &compute_challenge, &ts);
     let generation_time = start_gen.elapsed().as_secs_f64();
 
+    let size_metrics = SizeMetrics::new(das_scheme.bytes_in_sharded_data(&sharded_data), commitments.len() * BYTES_PER_G1, proofs.len() * BYTES_PER_G1);
+
     let package = ProofPackage {
-        blobs: blobs
-            .into_iter()
-            .map(|inner_vec| {
-                inner_vec
-                    .into_iter()
-                    .map(|fs_fr| fs_fr.to_bytes())
-                    .collect()
-            })
-            .collect(),
-        commitments: commitments
+        blobs: bincode::encode_to_vec(&sharded_data, config::standard()).unwrap(),
+        commitments: commitments.clone()
             .into_iter()
             .map(|fs_g1| fs_g1.to_bytes())
             .collect(),
@@ -52,6 +48,9 @@ fn network_prove_verify(
             .map(|fs_g1| fs_g1.to_bytes())
             .collect(),
     };
+
+    let fsgs1 = package.commitments_as_fsg1();
+    assert_eq!(fsgs1.unwrap(), commitments);
 
     let mut stream = stream.lock().unwrap();
 
@@ -82,18 +81,21 @@ fn network_prove_verify(
             // Calculate transmission time
             let transmission_time = (verifier_metrics.receive_time - send_time) as f64 / 1000.0; // Convert to seconds
 
-            let metrics = Metrics {
-                generation_time,
-                verification_time: verifier_metrics.verification_time,
-                total_time: start_total.elapsed().as_secs_f64(),
-                transmission_time,
-            };
+            let metrics =
+                Metrics {
+                    time: TimeMetrics {
+                        generation_time,
+                        verification_time: verifier_metrics.verification_time,
+                        total_time: start_total.elapsed().as_secs_f64(),
+                        transmission_time,
+                    },
+                    size: size_metrics,
+                };
 
             println!("Run complete: {:#?}", &metrics);
             (metrics, verifier_metrics.verified)
         }
         _ => {
-            eprintln!("Unexpected response from verifier");
             panic!("Cannot deal with this situation, aborting");
         }
     }
@@ -116,7 +118,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     const NUM_TRIES: usize = 1;
 
     generate_2d_benchmark_data(
-        || Box::new(RustKZG4844 {}), 1,
+        DAS_SCHEME_FACTORY, 1,
         BLOB_SIZES, BLOB_COUNTS, network_prove_verify, &stream);
 
     // Shutdown verifier

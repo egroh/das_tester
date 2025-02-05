@@ -1,6 +1,6 @@
 use clap::Parser;
 use das_tester::das_executor::load_trusted_setup_filename_rust;
-use das_tester::network::ControlMessage;
+use das_tester::network::{ControlMessage, DAS_SCHEME_FACTORY};
 use das_tester::network::{receive_message, send_message, NetworkMessage, VerifierMetrics};
 use das_tester::schemes::eip_4844_var::{compute_challenge, TRUSTED_SETUP_PATH};
 use das_tester::schemes::rust_kzg_eip4844::RustKZG4844;
@@ -8,6 +8,7 @@ use das_tester::schemes::DASScheme;
 use std::env::set_current_dir;
 use std::process::exit;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use bincode::config;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
 // verifier_main.rs
 use tokio::net::{TcpListener, TcpStream};
@@ -36,11 +37,12 @@ async fn handle_connection(
                 // Record time the full message was received
                 let receive_time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
 
-                let das_scheme = RustKZG4844 {};
+                let das_scheme = DAS_SCHEME_FACTORY();
 
                 // Verify
                 let start_verify = Instant::now();
-                let blobs = package.blobs_as_fsfr()?;
+
+                let blobs = bincode::decode_from_slice(&*package.blobs, config::standard())?.0;
                 let commitments = package.commitments_as_fsg1()?;
                 let proofs = package.proofs_as_fsg1()?;
 
@@ -96,6 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::spawn(async move {
             if let Err(e) = handle_connection(stream, ts).await {
                 eprintln!("Error handling connection: {}", e);
+                panic!("{}", e);
             }
         });
     }

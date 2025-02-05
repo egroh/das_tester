@@ -28,8 +28,8 @@ use kzg::{FFTSettings, Fr, G1Mul, KZGSettings, PairingVerify, Poly, G1, G2};
 use rayon::prelude::*;
 
 ////////////////////////////// Constant values for EIP-4844 //////////////////////////////
-pub const BYTES_PER_G1: usize = 48;
-pub const BYTES_PER_G2: usize = 96;
+pub const BYTES_PER_G1: usize = kzg::eip_4844::BYTES_PER_G1;
+pub const BYTES_PER_G2: usize = kzg::eip_4844::BYTES_PER_G2;
 pub const BYTES_PER_FIELD_ELEMENT: usize = 32;
 pub const BYTES_PER_PROOF: usize = 48;
 pub const BYTES_PER_COMMITMENT: usize = 48;
@@ -420,7 +420,7 @@ pub fn compute_kzg_proof_rust<
     z: &TFr,
     s: &TKZGSettings,
 ) -> Result<(TG1, TFr), String> {
-    let FIELD_ELEMENTS_PER_BLOB = blob.len();
+    let field_elements_per_blob = blob.len();
 
     let polynomial = blob_to_polynomial(blob)?;
     let y = evaluate_polynomial_in_evaluation_form(&polynomial, z, s)?;
@@ -428,15 +428,15 @@ pub fn compute_kzg_proof_rust<
     let mut tmp: TFr;
 
     let mut m: usize = 0;
-    let mut q: TPoly = TPoly::new(FIELD_ELEMENTS_PER_BLOB);
+    let mut q: TPoly = TPoly::new(field_elements_per_blob);
 
-    let mut inverses_in: Vec<TFr> = vec![TFr::default(); FIELD_ELEMENTS_PER_BLOB];
-    let mut inverses: Vec<TFr> = vec![TFr::default(); FIELD_ELEMENTS_PER_BLOB];
+    let mut inverses_in: Vec<TFr> = vec![TFr::default(); field_elements_per_blob];
+    let mut inverses: Vec<TFr> = vec![TFr::default(); field_elements_per_blob];
 
     let roots_of_unity = s.get_fft_settings().get_roots_of_unity();
     let poly_coeffs = polynomial.get_coeffs();
 
-    for i in 0..FIELD_ELEMENTS_PER_BLOB {
+    for i in 0..field_elements_per_blob {
         if z.equals(&roots_of_unity[i]) {
             // We are asked to compute a KZG proof inside the domain
             m = i + 1;
@@ -448,9 +448,9 @@ pub fn compute_kzg_proof_rust<
         inverses_in[i] = roots_of_unity[i].sub(z);
     }
 
-    fr_batch_inv(&mut inverses, &inverses_in, FIELD_ELEMENTS_PER_BLOB)?;
+    fr_batch_inv(&mut inverses, &inverses_in, field_elements_per_blob)?;
 
-    for (i, inverse) in inverses.iter().enumerate().take(FIELD_ELEMENTS_PER_BLOB) {
+    for (i, inverse) in inverses.iter().enumerate().take(field_elements_per_blob) {
         q.set_coeff_at(i, &q.get_coeff_at(i).mul(inverse));
     }
 
@@ -458,7 +458,7 @@ pub fn compute_kzg_proof_rust<
         // ω_{m-1} == z
         m -= 1;
         q.set_coeff_at(m, &TFr::zero());
-        for i in 0..FIELD_ELEMENTS_PER_BLOB {
+        for i in 0..field_elements_per_blob {
             if i == m {
                 continue;
             }
@@ -467,9 +467,9 @@ pub fn compute_kzg_proof_rust<
             inverses_in[i] = tmp.mul(z);
         }
 
-        fr_batch_inv(&mut inverses, &inverses_in, FIELD_ELEMENTS_PER_BLOB)?;
+        fr_batch_inv(&mut inverses, &inverses_in, field_elements_per_blob)?;
 
-        for i in 0..FIELD_ELEMENTS_PER_BLOB {
+        for i in 0..field_elements_per_blob {
             if i == m {
                 continue;
             }
@@ -485,7 +485,7 @@ pub fn compute_kzg_proof_rust<
     let proof = TG1::g1_lincomb(
         s.get_g1_secret(),
         q.get_coeffs(),
-        FIELD_ELEMENTS_PER_BLOB,
+        field_elements_per_blob,
         s.get_precomputation(),
     );
     Ok((proof, y))
@@ -708,11 +708,11 @@ pub fn verify_blob_kzg_proof_batch_rust<
 
 #[allow(clippy::useless_conversion)]
 pub fn bytes_to_blob<TFr: Fr>(bytes: &[u8]) -> Result<Vec<TFr>, String> {
-    let BYTES_PER_BLOB = bytes.len();
-    if bytes.len() != BYTES_PER_BLOB {
+    let bytes_per_blob = bytes.len();
+    if bytes.len() != bytes_per_blob {
         return Err(format!(
             "Invalid byte length. Expected {} got {}",
-            BYTES_PER_BLOB,
+            bytes_per_blob,
             bytes.len(),
         ));
     }
@@ -762,17 +762,17 @@ pub fn hash_to_bls_field<TFr: Fr>(x: &[u8; BYTES_PER_FIELD_ELEMENT]) -> TFr {
 }
 
 pub fn compute_challenge<TFr: Fr, TG1: G1>(blob: &[TFr], commitment: &TG1) -> TFr {
-    let FIELD_ELEMENTS_PER_BLOB = blob.len();
-    let BYTES_PER_BLOB = BYTES_PER_FIELD_ELEMENT * FIELD_ELEMENTS_PER_BLOB;
-    let CHALLENGE_INPUT_SIZE =
-        FIAT_SHAMIR_PROTOCOL_DOMAIN.len() + 16 + BYTES_PER_BLOB + BYTES_PER_COMMITMENT;
-    let mut bytes: Vec<u8> = vec![0; CHALLENGE_INPUT_SIZE];
+    let field_elements_per_blob = blob.len();
+    let bytes_per_blob = BYTES_PER_FIELD_ELEMENT * field_elements_per_blob;
+    let challenge_input_size =
+        FIAT_SHAMIR_PROTOCOL_DOMAIN.len() + 16 + bytes_per_blob + BYTES_PER_COMMITMENT;
+    let mut bytes: Vec<u8> = vec![0; challenge_input_size];
 
     // Copy domain separator
     bytes[..16].copy_from_slice(&FIAT_SHAMIR_PROTOCOL_DOMAIN);
     // Set all other bytes of this 16-byte (big-endian) field to zero
     bytes_of_uint64(&mut bytes[16..24], 0);
-    bytes_of_uint64(&mut bytes[24..32], FIELD_ELEMENTS_PER_BLOB as u64);
+    bytes_of_uint64(&mut bytes[24..32], field_elements_per_blob as u64);
 
     for (i, field) in blob.iter().enumerate() {
         let v = field.to_bytes();
@@ -784,7 +784,7 @@ pub fn compute_challenge<TFr: Fr, TG1: G1>(blob: &[TFr], commitment: &TG1) -> TF
     // Copy commitment
     let v = commitment.to_bytes();
     for i in 0..v.len() {
-        bytes[32 + BYTES_PER_BLOB + i] = v[i];
+        bytes[32 + bytes_per_blob + i] = v[i];
     }
 
     // Now let's create the challenge!
@@ -813,41 +813,41 @@ pub fn evaluate_polynomial_in_evaluation_form<
     x: &TFr,
     s: &TKZGSettings,
 ) -> Result<TFr, String> {
-    let FIELD_ELEMENTS_PER_BLOB = p.len();
-    if p.len() != FIELD_ELEMENTS_PER_BLOB {
+    let field_elements_per_blob = p.len();
+    if p.len() != field_elements_per_blob {
         return Err(String::from("Incorrect field elements count."));
     }
 
-    let mut inverses_in: Vec<TFr> = vec![TFr::default(); FIELD_ELEMENTS_PER_BLOB];
-    let mut inverses: Vec<TFr> = vec![TFr::default(); FIELD_ELEMENTS_PER_BLOB];
+    let mut inverses_in: Vec<TFr> = vec![TFr::default(); field_elements_per_blob];
+    let mut inverses: Vec<TFr> = vec![TFr::default(); field_elements_per_blob];
 
     let roots_of_unity = s.get_fft_settings().get_roots_of_unity();
     let poly_coeffs = p.get_coeffs();
 
-    for i in 0..FIELD_ELEMENTS_PER_BLOB {
+    for i in 0..field_elements_per_blob {
         if x == &roots_of_unity[i] {
             return Ok(poly_coeffs[i]);
         }
         inverses_in[i] = x.sub(&roots_of_unity[i]);
     }
 
-    fr_batch_inv(&mut inverses, &inverses_in, FIELD_ELEMENTS_PER_BLOB)?;
+    fr_batch_inv(&mut inverses, &inverses_in, field_elements_per_blob)?;
 
     let mut tmp: TFr;
     let mut out = TFr::zero();
 
-    for i in 0..FIELD_ELEMENTS_PER_BLOB {
+    for i in 0..field_elements_per_blob {
         tmp = inverses[i].mul(&roots_of_unity[i]);
         tmp = tmp.mul(&poly_coeffs[i]);
         out = out.add(&tmp);
     }
 
-    tmp = TFr::from_u64(FIELD_ELEMENTS_PER_BLOB as u64);
+    tmp = TFr::from_u64(field_elements_per_blob as u64);
     out = match out.div(&tmp) {
         Ok(value) => value,
         Err(err) => return Err(err),
     };
-    tmp = x.pow(FIELD_ELEMENTS_PER_BLOB);
+    tmp = x.pow(field_elements_per_blob);
     tmp = tmp.sub(&TFr::one());
     out = out.mul(&tmp);
     Ok(out)
@@ -881,8 +881,8 @@ pub fn load_trusted_setup_rust<
     g2_bytes: &[u8],
 ) -> Result<TKZGSettings, String> {
     let num_g1_points = g1_bytes.len() / BYTES_PER_G1;
-    let FIELD_ELEMENTS_PER_BLOB = num_g1_points;
-    if num_g1_points != FIELD_ELEMENTS_PER_BLOB {
+    let field_elements_per_blob = num_g1_points;
+    if num_g1_points != field_elements_per_blob {
         return Err(String::from("Invalid number of G1 points"));
     }
 

@@ -4,17 +4,15 @@ use std::fs::File;
 use std::io::Read;
 use std::time::Instant;
 
-use crate::schemes::eip_4844_var::{bytes_to_blob, compute_challenge, load_trusted_setup_rust, load_trusted_setup_string, BYTES_PER_FIELD_ELEMENT, TRUSTED_SETUP_PATH};
+use crate::schemes::eip_4844_var::{bytes_to_blob, compute_challenge, load_trusted_setup_rust, load_trusted_setup_string, BYTES_PER_FIELD_ELEMENT, BYTES_PER_G1, TRUSTED_SETUP_PATH};
 use crate::schemes::DASScheme;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
 
-use crate::network::Metrics;
-use crate::schemes::rust_kzg_eip4844::RustKZG4844;
+use crate::network::{Metrics, SizeMetrics, TimeMetrics};
 use rayon::iter::IntoParallelRefIterator;
 use rayon::iter::ParallelIterator;
 use std::sync::{Arc, Mutex};
-use stir::ark_serialize::Valid;
 
 /// A utility function to generate blobs for testing.
 ///
@@ -47,17 +45,17 @@ fn generate_blobs(blob_count: usize, elements_per_blob: usize, rng: &mut impl Rn
 /// Two `Metrics` structures:
 /// - One containing the mean values for each field.
 /// - Another containing the standard deviation values for each field.
-pub fn calculate_statistics(metrics: &[Metrics]) -> (Metrics, Metrics) {
+pub fn calculate_statistics(metrics: &[TimeMetrics]) -> (TimeMetrics, TimeMetrics) {
     let len = metrics.len() as f64;
 
-    let mean = Metrics {
+    let mean = TimeMetrics {
         generation_time: metrics.iter().map(|m| m.generation_time).sum::<f64>() / len,
         verification_time: metrics.iter().map(|m| m.verification_time).sum::<f64>() / len,
         transmission_time: metrics.iter().map(|m| m.transmission_time).sum::<f64>() / len,
         total_time: metrics.iter().map(|m| m.total_time).sum::<f64>() / len,
     };
 
-    let stddev = Metrics {
+    let stddev = TimeMetrics {
         generation_time: (metrics.iter()
             .map(|m| (m.generation_time - mean.generation_time).powi(2))
             .sum::<f64>() / len)
@@ -90,27 +88,32 @@ pub fn calculate_statistics(metrics: &[Metrics]) -> (Metrics, Metrics) {
 /// # Returns
 ///
 /// A `Metrics` object containing performance measurements.
-fn perform_proving_and_verification(
-    das_scheme: &RustKZG4844,
+fn perform_proving_and_verification<D>(
+    das_scheme: &dyn DASScheme<D>,
     blobs: &Vec<Vec<FsFr>>,
     ts: &FsKZGSettings,
     _: &(),
 ) -> (Metrics, bool) {
     let start_generation = Instant::now();
-    let (commitments, proofs) = das_scheme.prove(&blobs, &compute_challenge, ts);
+    let (commitments, proofs, sharded_data) = das_scheme.prove(&blobs, &compute_challenge, ts);
     let generation_time = start_generation.elapsed().as_secs_f64();
 
+    let size_metrics = SizeMetrics::new(das_scheme.bytes_in_sharded_data(&sharded_data), commitments.len() * BYTES_PER_G1, proofs.len() * BYTES_PER_G1);
+
     let start_verification = Instant::now();
-    let verified = das_scheme.verify(&blobs, commitments, proofs, &compute_challenge, ts);
+    let verified = das_scheme.verify(&sharded_data, commitments, proofs, &compute_challenge, ts);
     let verification_time = start_verification.elapsed().as_secs_f64();
 
     let total_time = generation_time + verification_time;
 
     (Metrics {
-        generation_time,
-        verification_time,
-        transmission_time: 0.0, // In this case there is not transmission time.
-        total_time,
+        time: TimeMetrics {
+            generation_time,
+            verification_time,
+            transmission_time: 0.0, // In this case there is no transmission time.
+            total_time,
+        },
+        size: size_metrics,
     }, verified)
 }
 
@@ -126,17 +129,17 @@ fn perform_proving_and_verification(
 /// # Returns
 ///
 /// A sorted vector of tuples containing blob count, elements per blob, mean time, and standard deviation.
-pub fn generate_2d_benchmark_data<F, D>(
-    das_scheme_factory: fn() -> Box<RustKZG4844>,
+pub fn generate_2d_benchmark_data<F, D, A>(
+    das_scheme_factory: fn() -> Box<dyn DASScheme<D>>,
     num_runs: usize,
     blob_sizes: &[usize],
     blob_counts: &[usize],
     prove_verify: F,
-    auxiliary_data: &D,
-) -> Vec<(usize, usize, Metrics, Metrics)>
+    auxiliary_data: &A,
+) -> Vec<(usize, usize, TimeMetrics, TimeMetrics)>
 where
-    F: Fn(&RustKZG4844, &Vec<Vec<FsFr>>, &FsKZGSettings, &D) -> (Metrics, bool) + Send + Sync,
-    D: Send + Sync
+    F: Fn(&dyn DASScheme<D>, &Vec<Vec<FsFr>>, &FsKZGSettings, &A) -> (Metrics, bool) + Send + Sync,
+    A: Send + Sync,
 {
     let ts = load_trusted_setup_filename_rust(TRUSTED_SETUP_PATH).unwrap();
     let results = Arc::new(Mutex::new(Vec::new()));
@@ -147,26 +150,26 @@ where
         .unwrap()
         .install(|| {
             blob_counts.par_iter().for_each(|&blob_count| {
-                    let das_scheme = das_scheme_factory();
-                    let mut rng = rand::thread_rng();
+                let das_scheme = das_scheme_factory();
+                let mut rng = rand::thread_rng();
 
-                    for &elements_per_blob in blob_sizes {
-                        let mut runs_metrics = vec![];
+                for &elements_per_blob in blob_sizes {
+                    let mut runs_metrics = vec![];
 
-                        for _ in 0..num_runs {
-                            let blobs = generate_blobs(blob_count, elements_per_blob, &mut rng);
+                    for _ in 0..num_runs {
+                        let blobs = generate_blobs(blob_count, elements_per_blob, &mut rng);
 
-                            let (metrics, verified) = prove_verify(&*das_scheme, &blobs, &ts, &auxiliary_data);
+                        let (metrics, verified) = prove_verify(&*das_scheme, &blobs, &ts, &auxiliary_data);
 
-                            println!(
-                                "Blobs: {}, Elements/Blob: {}, Generation Time: {:.6}s, Verification Time: {:.6}s, Total Time: {:.6}s, Verified {verified}",
-                                blob_count, elements_per_blob, metrics.generation_time, metrics.verification_time, metrics.total_time
-                            );
-                            runs_metrics.push(metrics);
-                        }
-                        let (mean_metrics, stddev_metrics) = calculate_statistics(&*runs_metrics);
-                        results.lock().unwrap().push((blob_count, elements_per_blob, mean_metrics, stddev_metrics));
+                        println!(
+                            "Blobs: {}, Elements/Blob: {}, Generation Time: {:.6}s, Verification Time: {:.6}s, Total Time: {:.6}s, Verified: {verified}, Total Proof Commit: {}B",
+                            blob_count, elements_per_blob, metrics.time.generation_time, metrics.time.verification_time, metrics.time.total_time, metrics.size.total_size
+                        );
+                        runs_metrics.push(metrics.time);
                     }
+                    let (mean_metrics, stddev_metrics) = calculate_statistics(&*runs_metrics);
+                    results.lock().unwrap().push((blob_count, elements_per_blob, mean_metrics, stddev_metrics));
+                }
             });
         });
 
@@ -221,15 +224,16 @@ pub fn write_pgfplots_data_file(
     Ok(())
 }
 
-pub fn bench_testing(
-    das_scheme_factory: fn() -> Box<RustKZG4844>,
-) {
+pub fn bench_testing<D: Send + Sync>(
+    das_scheme_factory: fn() -> Box<dyn DASScheme<D>>,
+)
+{
     const MAX_COUNTS: &[usize] = &[8]; // Test different MAX_COUNT values
     const NUM_TRIES: usize = 1; // Number of tries for each MAX_COUNT, set to 1 for testing
 
-    let elements_per_blob = [4096];
+    let elements_per_blob = [16];
 
-    let metrics = generate_2d_benchmark_data(das_scheme_factory, 1, &elements_per_blob, MAX_COUNTS, perform_proving_and_verification, &());
+    let metrics = generate_2d_benchmark_data(das_scheme_factory, NUM_TRIES, &elements_per_blob, MAX_COUNTS, perform_proving_and_verification, &());
 
     // Output results in LaTeX-compatible format
     println!("LATeX Plot Data:");
@@ -250,8 +254,7 @@ fn u64_to_u32(input: [u64; 6]) -> [u32; 12] {
 
 pub fn generate_random_blob_bytes(
     rng: &mut impl Rng,
-    field_elements_per_blob: usize,
-) -> Vec<u8> {
+    field_elements_per_blob: usize,) -> Vec<u8> {
     let bytes_per_blob = field_elements_per_blob * BYTES_PER_FIELD_ELEMENT;
     let mut arr = vec![0u8; bytes_per_blob];
     rng.fill(&mut arr[..]);
@@ -270,6 +273,8 @@ pub fn load_trusted_setup_filename_rust(filepath: &str) -> Result<FsKZGSettings,
     file.read_to_string(&mut contents)
         .map_err(|_| "Unable to read file".to_string())?;
 
-    let (g1_bytes, g2_bytes) = load_trusted_setup_string(&contents)?;
+    let (mut g1_bytes, g2_bytes) = load_trusted_setup_string(&contents)?;
+    // Extend Trusted setup to 8192 bytes, breaks correct verification completely
+    g1_bytes.extend_from_within(..);
     load_trusted_setup_rust(g1_bytes.as_slice(), g2_bytes.as_slice())
 }

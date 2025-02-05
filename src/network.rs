@@ -4,7 +4,12 @@ use std::error::Error;
 use kzg::{Fr, G1};
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::g1::FsG1;
-use crate::schemes::eip_4844_var;
+use crate::schemes::{eip_4844_var, DASScheme};
+use crate::schemes::cuda_kzg4844_fast_danksharding::CudaKZG4844;
+use crate::schemes::rust_kzg_eip4844::{FsFrShardedBlobs, RustKZG4844};
+
+pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FsFrShardedBlobs>> = || Box::new(CudaKZG4844 {});
+//pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FsFrShardedBlobs>> = || Box::new(RustKZG4844 {});
 
 /// Represents a network message, which can either be metrics or a proof package.
 #[derive(Encode, Decode, Debug)]
@@ -43,11 +48,35 @@ pub struct VerifierMetrics {
 /// - `transmission_time`: Time taken for data transmission (in seconds).
 /// - `total_time`: Total time for the complete operation (in seconds).
 #[derive(Encode, Decode, Debug)]
-pub struct Metrics {
+pub struct TimeMetrics {
     pub generation_time: f64,
     pub verification_time: f64,
     pub transmission_time: f64,
     pub total_time: f64,
+
+}
+#[derive(Encode, Decode, Debug)]
+pub struct SizeMetrics {
+    pub total_size: usize,
+    pub chain_data_size: usize,
+    pub commit_size: usize,
+    pub proof_size: usize,
+}
+impl SizeMetrics {
+    pub fn new(chain_data_size: usize, commit_size: usize, proof_size: usize) -> Self {
+        let total_size = chain_data_size + commit_size + proof_size;
+        SizeMetrics {
+            total_size,
+            chain_data_size,
+            commit_size,
+            proof_size,
+        }
+    }
+}
+#[derive(Encode, Decode, Debug)]
+pub struct Metrics {
+    pub time: TimeMetrics,
+    pub size: SizeMetrics,
 }
 
 /// Represents a proof package containing blobs, commitments, and proofs.
@@ -58,28 +87,12 @@ pub struct Metrics {
 /// - `proofs`: Vector of byte arrays representing proofs.
 #[derive(Encode, Decode, Debug)]
 pub struct ProofPackage {
-    pub blobs: Vec<Vec<[u8; eip_4844_var::BYTES_PER_FIELD_ELEMENT]>>,
+    pub blobs: Vec<u8>,
     pub commitments: Vec<[u8; eip_4844_var::BYTES_PER_G1]>,
     pub proofs: Vec<[u8; eip_4844_var::BYTES_PER_G1]>,
 }
 
 impl ProofPackage {
-    /// Converts the blobs into a vector of vectors of `FsFr`.
-    ///
-    /// # Errors
-    /// Returns a `String` error if conversion fails.
-    pub fn blobs_as_fsfr(&self) -> Result<Vec<Vec<FsFr>>, String> {
-        self.blobs
-            .iter()
-            .map(|inner_vec| {
-                inner_vec
-                    .iter()
-                    .map(|bytes| FsFr::from_bytes(bytes))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .collect()
-    }
-
     /// Converts the commitments into a vector of `FsG1`.
     ///
     /// # Errors
