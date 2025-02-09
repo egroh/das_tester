@@ -98,7 +98,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::spawn(async move {
             if let Err(e) = handle_connection(stream, ts).await {
                 eprintln!("Error handling connection: {}", e);
-                panic!("{}", e);
             }
         });
     }

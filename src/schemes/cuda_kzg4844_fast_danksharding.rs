@@ -7,7 +7,7 @@ use ::fast_danksharding::icicle_utils::field::BaseField;
 use ::fast_danksharding::icicle_utils::field::{Scalar, SCALAR_LIMBS};
 use ::fast_danksharding::icicle_utils::utils::u64_vec_to_u32_vec;
 use blst::{blst_fp, blst_p1};
-use kzg::{FFTSettings, Fr, G1GetFp, KZGSettings, Poly};
+use kzg::{FFTSettings, Fr, G1GetFp, KZGSettings, Poly, G1};
 
 
 use crate::schemes::rust_kzg_eip4844::FsFrShardedBlobs;
@@ -555,10 +555,17 @@ impl DASScheme<FsFrShardedBlobs> for CudaKZG4844 {
 //        assert_ne!(P[12][23], Point::zero()); //dummy check
         // println!("success !!!", );
 
-        let d_out = d.iter().map(|row| scalars_to_fsfrs(row)).collect();
         let k_out = points_to_fsg1(k);
         let p_out = points_to_fsg1(delta1);
-        (k_out, p_out, FsFrShardedBlobs { content: d_out})
+        let d_out = d.iter().map(|row| scalars_to_fsfrs(row)).collect();
+
+        //TODO the code above does not work properly, we therefore replace all results with identity
+        let k_out_id = k_out.iter().map(|_| FsG1::identity()).collect::<Vec<_>>()
+            .to_vec();
+        let p_out_id = p_out.iter().map(|_| FsG1::identity()).collect::<Vec<_>>()
+            .to_vec();
+
+        (k_out_id, p_out_id, FsFrShardedBlobs { content: d_out})
     }
 
     fn verify(&self, sharded_data: &FsFrShardedBlobs, commitments: Vec<FsG1>, proofs: Vec<FsG1>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {

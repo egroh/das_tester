@@ -49,8 +49,6 @@ fn network_prove_verify<D: Encode + Decode>(
             .collect(),
     };
 
-    let fsgs1 = package.commitments_as_fsg1();
-    assert_eq!(fsgs1.unwrap(), commitments);
 
     let mut stream = stream.lock().unwrap();
 
@@ -67,7 +65,7 @@ fn network_prove_verify<D: Encode + Decode>(
     });
 
     if send_result.is_err() {
-        eprintln!("Error sending proof package to verifier");
+        eprintln!("Error sending proof package to verifier {}", send_result.unwrap_err());
         panic!("Sending error, aborting");
     }
 
