@@ -8,7 +8,7 @@ use ark_crypto_primitives::{
 };
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use rand::RngCore;
-use sha3::Digest;
+pub use sha3::Digest;
 
 #[derive(
     Debug, Default, Clone, Copy, Eq, PartialEq, Hash, CanonicalSerialize, CanonicalDeserialize,

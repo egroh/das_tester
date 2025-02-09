@@ -1,3 +1,4 @@
+use std::env::set_current_dir;
 use kzg::{FFTSettings, KZGSettings, Poly};
 use rand::Rng;
 use std::fs::File;
@@ -98,10 +99,10 @@ fn perform_proving_and_verification<D>(
     let (commitments, proofs, sharded_data) = das_scheme.prove(&blobs, &compute_challenge, ts);
     let generation_time = start_generation.elapsed().as_secs_f64();
 
-    let size_metrics = SizeMetrics::new(das_scheme.bytes_in_sharded_data(&sharded_data), commitments.len() * BYTES_PER_G1, proofs.len() * BYTES_PER_G1);
+    let size_metrics = das_scheme.size_metrics(&commitments, &proofs, &sharded_data);
 
     let start_verification = Instant::now();
-    let verified = das_scheme.verify(&sharded_data, commitments, proofs, &compute_challenge, ts);
+    let verified = das_scheme.verify(commitments, proofs, &sharded_data, &compute_challenge, ts);
     let verification_time = start_verification.elapsed().as_secs_f64();
 
     let total_time = generation_time + verification_time;
@@ -141,6 +142,7 @@ where
     F: Fn(&dyn DASScheme<D>, &Vec<Vec<FsFr>>, &FsKZGSettings, &A) -> (Metrics, bool) + Send + Sync,
     A: Send + Sync,
 {
+    set_current_dir(env!("CARGO_MANIFEST_DIR")).unwrap();
     let ts = load_trusted_setup_filename_rust(TRUSTED_SETUP_PATH).unwrap();
     let results = Arc::new(Mutex::new(Vec::new()));
 

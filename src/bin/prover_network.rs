@@ -1,19 +1,16 @@
 use bincode::{config, Decode, Encode};
 use clap::Parser;
-use das_tester::das_executor::{generate_2d_benchmark_data, load_trusted_setup_filename_rust};
+use das_tester::das_executor::generate_2d_benchmark_data;
 use das_tester::network::ControlMessage::ShutdownVerifier;
 use das_tester::network::NetworkMessage::ControlMessage;
-use das_tester::network::{receive_message, send_message, Metrics, NetworkMessage, ProofPackage, SizeMetrics, TimeMetrics, DAS_SCHEME_FACTORY};
-use das_tester::schemes::eip_4844_var::{compute_challenge, TRUSTED_SETUP_PATH};
+use das_tester::network::{receive_message, send_message, Metrics, NetworkMessage, ProofPackage, TimeMetrics, DAS_SCHEME_FACTORY};
+use das_tester::schemes::eip_4844_var::compute_challenge;
 use das_tester::schemes::DASScheme;
-use kzg::eip_4844::BYTES_PER_G1;
 use kzg::G1;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
-use std::env::set_current_dir;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use stir::ark_std::iterable::Iterable;
 use tokio::net::TcpStream;
 use tokio::runtime::Runtime;
 
@@ -35,7 +32,7 @@ fn network_prove_verify<D: Encode + Decode>(
     let (commitments, proofs, sharded_data) = das_scheme.prove(&blobs, &compute_challenge, &ts);
     let generation_time = start_gen.elapsed().as_secs_f64();
 
-    let size_metrics = SizeMetrics::new(das_scheme.bytes_in_sharded_data(&sharded_data), commitments.len() * BYTES_PER_G1, proofs.len() * BYTES_PER_G1);
+    let size_metrics = das_scheme.size_metrics(&proofs, &commitments, &sharded_data);
 
     let package = ProofPackage {
         blobs: bincode::encode_to_vec(&sharded_data, config::standard()).unwrap(),
@@ -104,20 +101,17 @@ fn network_prove_verify<D: Encode + Decode>(
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
 
-    set_current_dir(env!("CARGO_MANIFEST_DIR")).unwrap();
-    let ts = load_trusted_setup_filename_rust(TRUSTED_SETUP_PATH)?;
-
     let stream = Arc::new(Mutex::new(TcpStream::connect(&args.address).await?));
     println!("Prover connecting to verifier at {}", args.address);
 
 
-    const BLOB_COUNTS: &[usize] = &[8, 16, 32];
-    const BLOB_SIZES: &[usize] = &[4096];
-    const NUM_TRIES: usize = 1;
+    let blob_counts: &[usize] = &[8, 16, 32];
+    let blob_sizes: &[usize] = &[4096];
+    let num_runs: usize = 1;
 
     generate_2d_benchmark_data(
-        DAS_SCHEME_FACTORY, 1,
-        BLOB_SIZES, BLOB_COUNTS, network_prove_verify, &stream);
+        DAS_SCHEME_FACTORY, num_runs,
+        blob_sizes, blob_counts, network_prove_verify, &stream);
 
     // Shutdown verifier
     send_message(&mut *stream.lock().unwrap(), ControlMessage(ShutdownVerifier)).await?;

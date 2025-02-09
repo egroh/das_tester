@@ -21,6 +21,7 @@ use rust_kzg_blst::types::{
     ,
 };
 use stir::ark_std::iterable::Iterable;
+use crate::network::SizeMetrics;
 /*
 fn u64_to_u32(input: [u64; 6]) -> [u32; 12] {
     input
@@ -568,12 +569,12 @@ impl DASScheme<FsFrShardedBlobs> for CudaKZG4844 {
         (k_out_id, p_out_id, FsFrShardedBlobs { content: d_out})
     }
 
-    fn verify(&self, sharded_data: &FsFrShardedBlobs, commitments: Vec<FsG1>, proofs: Vec<FsG1>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
-        rust_kzg_eip4844::verify(&sharded_data.content, commitments, proofs, challenge_function, ts)
+    fn verify(&self, commitments: Vec<FsG1>, proofs: Vec<FsG1>, sharded_data: &FsFrShardedBlobs, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
+        rust_kzg_eip4844::verify(commitments, proofs, &sharded_data.content, challenge_function, ts)
     }
 
-    fn bytes_in_sharded_data(&self, sharded_data: &FsFrShardedBlobs) -> usize {
-        rust_kzg_eip4844::bytes_in_sharded_data(&sharded_data.content)
+    fn size_metrics(&self, commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
+        rust_kzg_eip4844::size_metrics(commitments, proofs, sharded_data)
     }
 }
 

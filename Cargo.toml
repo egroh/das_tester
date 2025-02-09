@@ -18,6 +18,8 @@ num_cpus = "1.16.0"
 rayon = "1.10.0"
 blake3 = "1.5.5"
 clap = { version = "4.5.11", features = ["derive"] }
+tokio = { version = "1.42.0",  features = ["full"] }
+bincode = "2.0.0-rc.3"
 
 [[bench]]
 name = "testbench"

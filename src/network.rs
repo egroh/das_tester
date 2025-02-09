@@ -6,9 +6,11 @@ use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::g1::FsG1;
 use crate::schemes::{eip_4844_var, DASScheme};
 use crate::schemes::cuda_kzg4844_fast_danksharding::CudaKZG4844;
+use crate::schemes::das_fri::{FRIDASScheme, FRIProofPack};
 use crate::schemes::rust_kzg_eip4844::{FsFrShardedBlobs, RustKZG4844};
 
-pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FsFrShardedBlobs>> = || Box::new(CudaKZG4844 {});
+pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FRIProofPack>> = || Box::new(FRIDASScheme::new());
+//pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FsFrShardedBlobs>> = || Box::new(CudaKZG4844 {});
 //pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FsFrShardedBlobs>> = || Box::new(RustKZG4844 {});
 
 /// Represents a network message, which can either be metrics or a proof package.
@@ -58,18 +60,18 @@ pub struct TimeMetrics {
 #[derive(Encode, Decode, Debug)]
 pub struct SizeMetrics {
     pub total_size: usize,
-    pub chain_data_size: usize,
     pub commit_size: usize,
     pub proof_size: usize,
+    pub sharded_size: usize,
 }
 impl SizeMetrics {
-    pub fn new(chain_data_size: usize, commit_size: usize, proof_size: usize) -> Self {
-        let total_size = chain_data_size + commit_size + proof_size;
+    pub fn new(commit_size: usize, proof_size: usize, sharded_size: usize) -> Self {
+        let total_size = proof_size + commit_size + sharded_size;
         SizeMetrics {
             total_size,
-            chain_data_size,
             commit_size,
             proof_size,
+            sharded_size,
         }
     }
 }

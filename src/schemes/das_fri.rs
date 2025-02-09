@@ -1,156 +1,211 @@
+use std::io::{Cursor, Read, Write};
 use std::time::Instant;
+use bincode::{Decode, Encode};
 use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial, Polynomial};
-use stir::ark_serialize::{CanonicalSerialize, Compress};
+use stir::ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress};
+use stir::crypto::fs::blake3::default_fs_config;
 
 use stir::{
     crypto::{
         fields,
-        fs::{
-            self,
-            blake3::{Blake3Config, Sponge},
-        },
+        fs::blake3::{Blake3Config, Sponge},
         merkle_tree::{self, HashCounter},
     },
     fri::Fri,
-    ldt::{LowDegreeTest, Prover, Verifier},
-    parameters::{Parameters, SoundnessType},
-    stir::Stir,
+    ldt::{LowDegreeTest},
+    parameters::{Parameters, SoundnessType}
+    ,
 };
 
-use clap::Parser;
+use crate::network::SizeMetrics;
+use stir::ark_ff::PrimeField;
+use stir::crypto::merkle_tree::sha3::MerkleTreeParams;
+use stir::fri::common::{Commitment, Proof};
+use stir::fri::prover::{FriProver, Witness};
+use stir::fri::verifier::FriVerifier;
+use stir::ldt::{Prover, Verifier};
+
+use crate::schemes::DASScheme;
 use kzg::Fr;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::g1::FsG1;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
 use stir::ark_std::test_rng;
-use crate::schemes::DASScheme;
 
-#[derive(Parser, Debug)]
-#[command(author, version, about, long_about = None)]
-struct Args {
-    #[arg(short = 'l', long, default_value = "120")]
-    security_level: usize,
+//noinspection RsUnresolvedPath
+use merkle_tree::sha3 as merkle_tree_impl;
 
-    #[arg(short = 'p', long, default_value = "100")]
-    protocol_security_level: usize,
+type F = fields::Field192;
+pub struct FRIProofPack {
+    commitment: Commitment<MerkleTreeParams<F>>,
+    proof: Proof<F, MerkleTreeParams<F>>,
+    starting_degree: usize,
+    stopping_degree: usize,
+}
+// Manually implement Encode
+// Manually implement Encode
+impl Encode for FRIProofPack {
+    fn encode<E: bincode::enc::Encoder>(&self, encoder: &mut E) -> Result<(), bincode::error::EncodeError> {
+        // Serialize proof, commitment, and witness into byte arrays
+        let mut proof_bytes = Vec::new();
+        self.proof.serialize_compressed(&mut proof_bytes)
+            .map_err(|_| bincode::error::EncodeError::OtherString("Proof serialization failed".into()))?;
 
-    #[arg(short = 'd', long, default_value = "10")]
-    initial_degree: usize,
+        let mut commitment_bytes = Vec::new();
+        self.commitment.serialize_compressed(&mut commitment_bytes)
+            .map_err(|_| bincode::error::EncodeError::OtherString("Commitment serialization failed".into()))?;
 
-    #[arg(short = 'f', long, default_value = "6")]
-    final_degree: usize,
+        // Encode each component using bincode
+        proof_bytes.encode(encoder)?;
+        commitment_bytes.encode(encoder)?;
+        self.starting_degree.encode(encoder)?;
+        self.stopping_degree.encode(encoder)?;
 
-    #[arg(short = 'r', long, default_value = "2")]
-    rate: usize,
+        Ok(())
+    }
+}
 
-    #[arg(long = "reps", default_value = "10")]
-    verifier_repetitions: usize,
+// Manually implement Decode
+impl Decode for FRIProofPack {
+    fn decode<D: bincode::de::Decoder>(decoder: &mut D) -> Result<Self, bincode::error::DecodeError> {
+        // Decode byte arrays from bincode
+        let proof_bytes: Vec<u8> = Decode::decode(decoder)?;
+        let commitment_bytes: Vec<u8> = Decode::decode(decoder)?;
+        let starting_degree: usize = Decode::decode(decoder)?;
+        let stopping_degree: usize = Decode::decode(decoder)?;
 
-    #[arg(long = "sk", default_value = "16")]
-    stir_folding_factor: usize,
+        // Deserialize the stored bytes using CanonicalDeserialize
+        let proof = Proof::<F, MerkleTreeParams<F>>::deserialize_compressed(&proof_bytes[..])
+            .map_err(|_| bincode::error::DecodeError::OtherString("Proof deserialization failed".into()))?;
 
-    #[arg(long = "fk", default_value = "8")]
-    fri_folding_factor: usize,
+        let commitment = Commitment::<MerkleTreeParams<F>>::deserialize_compressed(&commitment_bytes[..])
+            .map_err(|_| bincode::error::DecodeError::OtherString("Commitment deserialization failed".into()))?;
+
+        Ok(Self {
+            proof,
+            commitment,
+            starting_degree,
+            stopping_degree,
+        })
+    }
 }
 
 pub struct FRIDASScheme {
-
+    security_level: usize,
+    protocol_security_level: usize,
+    starting_rate: usize,
+    fri_folding_factor: usize,
+    verifier_repetitions: usize,
+    fiat_shamir_config: Blake3Config,
 }
 
-type F = fields::Field192;
-impl DASScheme<Witness<F, MerkleTreeParams<F>>> for FRIDASScheme {
+impl FRIDASScheme {
+    pub fn new() -> Self {
+        let fri_folding_factor = 8;
+        FRIDASScheme {
+            security_level: 120,
+            protocol_security_level: 100,
+            starting_rate: 2,
+            fri_folding_factor,
+            verifier_repetitions: 10,
+            fiat_shamir_config: default_fs_config(),
+        }
+    }
+}
+impl DASScheme<FRIProofPack> for FRIDASScheme {
+    fn prove(&self, blobs: &Vec<Vec<FsFr>>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FRIProofPack) {
 
-
-    fn prove(&self, blobs: &Vec<Vec<FsFr>>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, Witness<F, MerkleTreeParams<F>>) {
-        let args = Args::parse();
-
-        //noinspection RsUnresolvedPath
-        use merkle_tree::sha3 as merkle_tree;
         //use merkle_tree::poseidon as merkle_tree;
 
-
-        let security_level = args.security_level;
-        let protocol_security_level = args.protocol_security_level;
-        // let starting_degree = 1 << args.initial_degree;
-        // let stopping_degree = 1 << args.final_degree;
-        let starting_rate = args.rate;
         let soundness_type = SoundnessType::Conjecture;
-        let reps = args.verifier_repetitions;
-        let mut rng = test_rng();
-
-        // let poly = DensePolynomial::<F>::rand(starting_degree - 1, &mut rng);
         let poly = convert_to_dense_polynomial::<F>(blobs);
         let starting_degree = poly.degree() + 1;
         let stopping_degree = starting_degree / (1 << 6);
 
-        let fiat_shamir_config: Blake3Config = fs::blake3::default_fs_config();
+        let (leaf_hash_params, two_to_one_params) =
+            merkle_tree_impl::default_config::<F>(&mut test_rng(), self.fri_folding_factor);
+        let params: Parameters<F, merkle_tree_impl::MerkleTreeParams<F>, Sponge> = Parameters {
+            security_level: self.security_level,
+            protocol_security_level: self.protocol_security_level,
+            starting_degree,
+            stopping_degree,
+            folding_factor: self.fri_folding_factor,
+            starting_rate: self.starting_rate,
+            soundness_type,
 
-        //FRI
-        {
-            println!("=========================================");
-            println!("FRI");
-            let (leaf_hash_params, two_to_one_params) =
-                merkle_tree::default_config::<F>(&mut rng, args.fri_folding_factor);
-            let params: Parameters<F, merkle_tree::MerkleTreeParams<F>, Sponge> = Parameters {
-                security_level,
-                protocol_security_level,
-                starting_degree,
-                stopping_degree,
-                folding_factor: args.fri_folding_factor,
-                starting_rate,
-                soundness_type,
+            leaf_hash_params,
+            two_to_one_params,
+            fiat_shamir_config: self.fiat_shamir_config,
+            _field: Default::default(),
+        };
 
-                leaf_hash_params,
-                two_to_one_params,
-                fiat_shamir_config,
-                _field: Default::default(),
-            };
+        // Fri::display(params.clone());
 
-            Fri::display(params.clone());
+        // let fri_prover_time = Instant::now();
+        let prover = FriProver::new(params.clone());
+        let (commitment, witness) = prover.commit(poly);
 
-            let fri_prover_time = Instant::now();
-            let (prover, verifier) = Fri::instantiate(params.clone());
-            let (commitment, witness) = prover.commit(poly);
+        let proof = prover.prove(witness.clone());
+        // dbg!(fri_prover_time.elapsed());
+        // dbg!(proof.serialized_size(Compress::Yes));
+        // let prover_hashes = HashCounter::get();
+        // dbg!(prover_hashes);
+        // HashCounter::reset();
 
-            let proof = prover.prove(witness.clone());
-            dbg!(fri_prover_time.elapsed());
-            dbg!(proof.serialized_size(Compress::Yes));
-            let prover_hashes = HashCounter::get();
-            dbg!(prover_hashes);
-            HashCounter::reset();
 
-            let fri_verifier_time = Instant::now();
-            for _ in 0..reps {
-                let res = verifier.verify(&commitment, &proof);
-                assert!(res);
-            }
-            dbg!(fri_verifier_time.elapsed() / reps as u32);
-            let verifier_hashes = HashCounter::get() / reps;
-            dbg!(verifier_hashes);
-            HashCounter::reset();
-
-            let indices = vec![0];
-            let opening = prover.open_commitment(&witness, indices.clone());
-            let opening_verified = verifier.verify_opening(&opening, indices, &opening.merkle_tree);
-            println!("Opening verified: {opening_verified}");
-
-        (vec![],vec![], witness)
-    }
+        (vec![], vec![], FRIProofPack {
+            commitment,
+            proof,
+            starting_degree,
+            stopping_degree,
+        })
     }
 
-    fn verify(&self, witness: &Witness<F, MerkleTreeParams<F>>, commitments: Vec<FsG1>, proofs: Vec<FsG1>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
+    fn verify(&self, _commitments: Vec<FsG1>, _proofs: Vec<FsG1>, pack: &FRIProofPack, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, _ts: &FsKZGSettings) -> bool {
+
+        let soundness_type = SoundnessType::Conjecture;
+        let (leaf_hash_params, two_to_one_params) =
+            merkle_tree_impl::default_config::<F>(&mut test_rng(), self.fri_folding_factor);
+
+        let params: Parameters<F, merkle_tree_impl::MerkleTreeParams<F>, Sponge> = Parameters {
+            security_level: self.security_level,
+            protocol_security_level: self.protocol_security_level,
+            starting_degree: pack.starting_degree,
+            stopping_degree: pack.stopping_degree,
+            folding_factor: self.fri_folding_factor,
+            starting_rate: self.starting_rate,
+            soundness_type,
+
+            leaf_hash_params,
+            two_to_one_params,
+            fiat_shamir_config: self.fiat_shamir_config,
+            _field: Default::default(),
+        };
+
+        let verifier = FriVerifier::new(params.clone());
+
+        let fri_verifier_time = Instant::now();
+        for _ in 0..self.verifier_repetitions {
+            let res = verifier.verify(&pack.commitment, &pack.proof);
+            assert!(res);
+        }
+        dbg!(fri_verifier_time.elapsed() / self.verifier_repetitions as u32);
+        let verifier_hashes = HashCounter::get() / self.verifier_repetitions;
+        dbg!(verifier_hashes);
+        HashCounter::reset();
+
+        //let indices = vec![0];
+        //let opening = prover.open_commitment(&witness, indices.clone());
+        //let opening_verified = verifier.verify_opening(&opening, indices, &opening.merkle_tree);
+
         true
     }
 
-    fn bytes_in_sharded_data(&self, sharded_data: &Witness<F, MerkleTreeParams<F>>) -> usize {
-        todo!()
+    fn size_metrics(&self, _commitments: &Vec<FsG1>, _proofs: &Vec<FsG1>,  pack: &FRIProofPack) -> SizeMetrics {
+        //TODO size is zero?
+        SizeMetrics::new(pack.commitment.compressed_size(), pack.proof.compressed_size(), 0)
     }
 }
-
-use stir::ark_ff::{MontBackend, PrimeField};
-use stir::crypto::fields::FrConfig192;
-use stir::crypto::merkle_tree::sha3::MerkleTreeParams;
-use stir::fri::prover::Witness;
 
 // Convert a single FsFr to arkworks field element
 fn convert_fr_to_field<F: PrimeField>(fr: &FsFr) -> F {

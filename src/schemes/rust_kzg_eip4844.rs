@@ -1,4 +1,4 @@
-use crate::schemes::eip_4844_var::{blob_to_kzg_commitment_rust, compute_blob_kzg_proof_rust, verify_blob_kzg_proof_rust, BYTES_PER_FIELD_ELEMENT};
+use crate::schemes::eip_4844_var::{blob_to_kzg_commitment_rust, compute_blob_kzg_proof_rust, verify_blob_kzg_proof_rust, BYTES_PER_FIELD_ELEMENT, BYTES_PER_G1};
 use bincode::{Decode, Encode};
 use kzg::{FFTSettings, Fr, Poly, DAS};
 
@@ -10,6 +10,8 @@ use rust_kzg_blst::types::{
     kzg_settings::FsKZGSettings
     ,
 };
+use stir::ark_std::iterable::Iterable;
+use crate::network::SizeMetrics;
 
 pub struct RustKZG4844 {}
 impl DASScheme<FsFrShardedBlobs> for RustKZG4844 {
@@ -70,15 +72,15 @@ impl DASScheme<FsFrShardedBlobs> for RustKZG4844 {
 
         (commitments, proofs, FsFrShardedBlobs { content: ext_blobs})
     }
-    fn verify(&self, blobs: &FsFrShardedBlobs, commitments: Vec<FsG1>, proofs: Vec<FsG1>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
-        verify(&blobs.content, commitments, proofs, challenge_function, ts)
+    fn verify(&self, commitments: Vec<FsG1>, proofs: Vec<FsG1>, blobs: &FsFrShardedBlobs,  challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
+        verify(commitments, proofs, &blobs.content, challenge_function, ts)
     }
 
-    fn bytes_in_sharded_data(&self, sharded_data: &FsFrShardedBlobs) -> usize {
-        bytes_in_sharded_data(&sharded_data.content)
+    fn size_metrics(&self, commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
+        size_metrics(commitments, proofs, sharded_data)
     }
 }
-pub fn verify(blobs: &Vec<Vec<FsFr>>, commitments: Vec<FsG1>, proofs: Vec<FsG1>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
+pub fn verify(commitments: Vec<FsG1>, proofs: Vec<FsG1>, blobs: &Vec<Vec<FsFr>>,  _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
     let mut result = true; // Start with true
     for (blob, (commitment, proof)) in blobs.iter().zip(commitments.iter().zip(proofs.iter())) {
         let is_valid = verify_blob_kzg_proof_rust(blob, commitment, proof, ts)
@@ -94,8 +96,8 @@ pub fn verify(blobs: &Vec<Vec<FsFr>>, commitments: Vec<FsG1>, proofs: Vec<FsG1>,
     result
 }
 
-pub fn bytes_in_sharded_data(sharded_data: &Vec<Vec<FsFr>>) -> usize {
-    sharded_data.len() * BYTES_PER_FIELD_ELEMENT
+pub(crate) fn size_metrics(commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
+    SizeMetrics::new(commitments.len() * BYTES_PER_G1, proofs.len() * BYTES_PER_G1, sharded_data.content.len() * BYTES_PER_FIELD_ELEMENT)
 }
 
 pub struct FsFrShardedBlobs {
