@@ -18,7 +18,7 @@ fn main() {
     println!("Compiling icicle library using arch: {}", &arch);
 
     nvcc.cuda(true);
-    nvcc.ccbin(false);
+    nvcc.ccbin(true);
     nvcc.debug(false);
     nvcc.flag(&arch);
     nvcc.flag("--std=c++17");

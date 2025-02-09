@@ -1,11 +1,6 @@
 use std::time::Instant;
-use ark_crypto_primitives::crh::sha256::digest::Digest;
-use ark_crypto_primitives::crh::sha256::Sha256;
-use ark_crypto_primitives::merkle_tree::MerkleTree;
-use ark_crypto_primitives::sponge::Absorb;
-use ark_ff::Field;
-use ark_poly::{univariate::DensePolynomial, DenseUVPolynomial};
-use ark_serialize::CanonicalSerialize;
+use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial, Polynomial};
+use stir::ark_serialize::{CanonicalSerialize, Compress};
 
 use stir::{
     crypto::{
@@ -23,14 +18,20 @@ use stir::{
 };
 
 use clap::Parser;
+use kzg::Fr;
+use rust_kzg_blst::types::fr::FsFr;
+use rust_kzg_blst::types::g1::FsG1;
+use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
+use stir::ark_std::test_rng;
+use crate::schemes::DASScheme;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 struct Args {
-    #[arg(short = 'l', long, default_value = "12")]
+    #[arg(short = 'l', long, default_value = "120")]
     security_level: usize,
 
-    #[arg(short = 'p', long, default_value = "10")]
+    #[arg(short = 'p', long, default_value = "100")]
     protocol_security_level: usize,
 
     #[arg(short = 'd', long, default_value = "10")]
@@ -52,119 +53,125 @@ struct Args {
     fri_folding_factor: usize,
 }
 
-fn main() {
-    type F = fields::Field192;
-    use merkle_tree::sha3 as merkle_tree;
-    //use merkle_tree::poseidon as merkle_tree;
+pub struct FRIDASScheme {
 
-    let args = Args::parse();
+}
 
-    let security_level = args.security_level;
-    let protocol_security_level = args.protocol_security_level;
-    let starting_degree = 1 << args.initial_degree;
-    let stopping_degree = 1 << args.final_degree;
-    let starting_rate = args.rate;
-    let soundness_type = SoundnessType::Conjecture;
-    let reps = args.verifier_repetitions;
+type F = fields::Field192;
+impl DASScheme<Witness<F, MerkleTreeParams<F>>> for FRIDASScheme {
 
-    let mut rng = ark_std::test_rng();
-    let poly = DensePolynomial::<F>::rand(starting_degree - 1, &mut rng);
 
-    let fiat_shamir_config: Blake3Config = fs::blake3::default_fs_config();
+    fn prove(&self, blobs: &Vec<Vec<FsFr>>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, Witness<F, MerkleTreeParams<F>>) {
+        let args = Args::parse();
 
-    // STIR
-    /* {
-         println!("=========================================");
-         println!("STIR");
-         let (leaf_hash_params, two_to_one_params) =
-             merkle_tree::default_config::<F>(&mut rng, args.stir_folding_factor);
-         let params: Parameters<F, merkle_tree::MerkleTreeParams<F>, Sponge> = Parameters {
-             security_level,
-             protocol_security_level,
-             starting_degree,
-             stopping_degree,
-             folding_factor: args.stir_folding_factor,
-             starting_rate,
-             soundness_type,
+        //noinspection RsUnresolvedPath
+        use merkle_tree::sha3 as merkle_tree;
+        //use merkle_tree::poseidon as merkle_tree;
 
-             leaf_hash_params,
-             two_to_one_params,
-             fiat_shamir_config,
-             _field: Default::default(),
-         };
 
-         Stir::display(params.clone());
+        let security_level = args.security_level;
+        let protocol_security_level = args.protocol_security_level;
+        // let starting_degree = 1 << args.initial_degree;
+        // let stopping_degree = 1 << args.final_degree;
+        let starting_rate = args.rate;
+        let soundness_type = SoundnessType::Conjecture;
+        let reps = args.verifier_repetitions;
+        let mut rng = test_rng();
 
-         let stir_prover_time = Instant::now();
-         let (prover, verifier) = Stir::instantiate(params);
-         let (commitment, witness) = prover.commit(poly.clone());
+        // let poly = DensePolynomial::<F>::rand(starting_degree - 1, &mut rng);
+        let poly = convert_to_dense_polynomial::<F>(blobs);
+        let starting_degree = poly.degree() + 1;
+        let stopping_degree = starting_degree / (1 << 6);
 
-         let proof = prover.prove(witness);
-         dbg!(stir_prover_time.elapsed());
-         dbg!(proof.serialized_size(ark_serialize::Compress::Yes));
-         let prover_hashes = HashCounter::get();
-         dbg!(prover_hashes);
-         HashCounter::reset();
+        let fiat_shamir_config: Blake3Config = fs::blake3::default_fs_config();
 
-         let stir_verifier_time = Instant::now();
-         for _ in 0..reps {
-             let result = verifier.verify(&commitment, &proof);
-             assert!(result);
-         }
-         dbg!(stir_verifier_time.elapsed() / reps as u32);
-         let verifier_hashes = HashCounter::get() / reps;
-         dbg!(verifier_hashes);
-         HashCounter::reset();
-     }
- */
-    //FRI
-    {
-        println!("=========================================");
-        println!("FRI");
-        let (leaf_hash_params, two_to_one_params) =
-            merkle_tree::default_config::<F>(&mut rng, args.fri_folding_factor);
-        let params: Parameters<F, merkle_tree::MerkleTreeParams<F>, Sponge> = Parameters {
-            security_level,
-            protocol_security_level,
-            starting_degree,
-            stopping_degree,
-            folding_factor: args.fri_folding_factor,
-            starting_rate,
-            soundness_type,
+        //FRI
+        {
+            println!("=========================================");
+            println!("FRI");
+            let (leaf_hash_params, two_to_one_params) =
+                merkle_tree::default_config::<F>(&mut rng, args.fri_folding_factor);
+            let params: Parameters<F, merkle_tree::MerkleTreeParams<F>, Sponge> = Parameters {
+                security_level,
+                protocol_security_level,
+                starting_degree,
+                stopping_degree,
+                folding_factor: args.fri_folding_factor,
+                starting_rate,
+                soundness_type,
 
-            leaf_hash_params,
-            two_to_one_params,
-            fiat_shamir_config,
-            _field: Default::default(),
-        };
+                leaf_hash_params,
+                two_to_one_params,
+                fiat_shamir_config,
+                _field: Default::default(),
+            };
 
-        Fri::display(params.clone());
+            Fri::display(params.clone());
 
-        let fri_prover_time = Instant::now();
-        let (prover, verifier) = Fri::instantiate(params.clone());
-        let (commitment, witness) = prover.commit(poly);
+            let fri_prover_time = Instant::now();
+            let (prover, verifier) = Fri::instantiate(params.clone());
+            let (commitment, witness) = prover.commit(poly);
 
-        let proof = prover.prove(witness.clone());
-        dbg!(fri_prover_time.elapsed());
-        dbg!(proof.serialized_size(ark_serialize::Compress::Yes));
-        let prover_hashes = HashCounter::get();
-        dbg!(prover_hashes);
-        HashCounter::reset();
+            let proof = prover.prove(witness.clone());
+            dbg!(fri_prover_time.elapsed());
+            dbg!(proof.serialized_size(Compress::Yes));
+            let prover_hashes = HashCounter::get();
+            dbg!(prover_hashes);
+            HashCounter::reset();
 
-        let fri_verifier_time = Instant::now();
-        for _ in 0..reps {
-            let res = verifier.verify(&commitment, &proof);
-            assert!(res);
-        }
-        dbg!(fri_verifier_time.elapsed() / reps as u32);
-        let verifier_hashes = HashCounter::get() / reps;
-        dbg!(verifier_hashes);
-        HashCounter::reset();
+            let fri_verifier_time = Instant::now();
+            for _ in 0..reps {
+                let res = verifier.verify(&commitment, &proof);
+                assert!(res);
+            }
+            dbg!(fri_verifier_time.elapsed() / reps as u32);
+            let verifier_hashes = HashCounter::get() / reps;
+            dbg!(verifier_hashes);
+            HashCounter::reset();
 
-        let indices = vec![0];
-        let opening = prover.open_commitment(&witness, indices.clone());
-        let opening_verified = verifier.verify_opening(&opening, indices, &opening.merkle_tree);
-        println!("Opening verified: {opening_verified}");
+            let indices = vec![0];
+            let opening = prover.open_commitment(&witness, indices.clone());
+            let opening_verified = verifier.verify_opening(&opening, indices, &opening.merkle_tree);
+            println!("Opening verified: {opening_verified}");
+
+        (vec![],vec![], witness)
+    }
     }
 
+    fn verify(&self, witness: &Witness<F, MerkleTreeParams<F>>, commitments: Vec<FsG1>, proofs: Vec<FsG1>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
+        true
+    }
+
+    fn bytes_in_sharded_data(&self, sharded_data: &Witness<F, MerkleTreeParams<F>>) -> usize {
+        todo!()
+    }
+}
+
+use stir::ark_ff::{MontBackend, PrimeField};
+use stir::crypto::fields::FrConfig192;
+use stir::crypto::merkle_tree::sha3::MerkleTreeParams;
+use stir::fri::prover::Witness;
+
+// Convert a single FsFr to arkworks field element
+fn convert_fr_to_field<F: PrimeField>(fr: &FsFr) -> F {
+    // Get the bytes from FsFr
+    let bytes = fr.to_bytes();
+
+    // Convert bytes to field element
+    F::from_le_bytes_mod_order(&bytes)
+}
+
+// Convert Vec<Vec<FsFr>> to DensePolynomial
+fn convert_to_dense_polynomial<F: PrimeField>(
+    coeffs: &Vec<Vec<FsFr>>
+) -> DensePolynomial<F> {
+    // Flatten the Vec<Vec<FsFr>> and convert each element
+    let converted_coeffs: Vec<F> = coeffs
+        .iter()
+        .flat_map(|inner_vec| inner_vec.iter())
+        .map(|fr| convert_fr_to_field(fr))
+        .collect();
+
+    // Create polynomial with converted coefficients
+    DensePolynomial::from_coefficients_vec(converted_coeffs)
 }
