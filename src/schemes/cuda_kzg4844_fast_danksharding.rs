@@ -1,15 +1,14 @@
-use std::time::Instant;
-
 use ::fast_danksharding::icicle_utils::{field::Point, *};
 use ::fast_danksharding::{matrix::*, utils::*, *};
 
+use blst::{blst_fp, blst_p1};
 use ::fast_danksharding::icicle_utils::field::BaseField;
 use ::fast_danksharding::icicle_utils::field::{Scalar, SCALAR_LIMBS};
 use ::fast_danksharding::icicle_utils::utils::u64_vec_to_u32_vec;
-use blst::{blst_fp, blst_p1};
 use kzg::{FFTSettings, Fr, G1GetFp, KZGSettings, Poly, G1};
 
 
+use crate::network::SizeMetrics;
 use crate::schemes::rust_kzg_eip4844::FsFrShardedBlobs;
 use crate::schemes::{rust_kzg_eip4844, DASScheme};
 use rust_kzg_blst::types::fft_settings::FsFFTSettings;
@@ -21,108 +20,17 @@ use rust_kzg_blst::types::{
     ,
 };
 use stir::ark_std::iterable::Iterable;
-use crate::network::SizeMetrics;
-/*
-fn u64_to_u32(input: [u64; 6]) -> [u32; 12] {
-    input
-        .iter()
-        .flat_map(|&val| [(val >> 32) as u32, (val & 0xFFFFFFFF) as u32])
-        .collect::<Vec<u32>>()
-        .try_into()
-        .unwrap()
-}
-*/
 
 pub struct CudaKZG4844 {}
 impl DASScheme<FsFrShardedBlobs> for CudaKZG4844 {
     fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
-
-        /*
-
-        let n_rows = blobs.len();
-        let n_cols = blobs[0].len();
-        let row_fft = FsFFTSettings::new(n_cols.ilog2() as usize + 1).unwrap();
-        let col_fft = FsFFTSettings::new(n_rows.ilog2() as usize + 1).unwrap();
-
-        // Step 1: Row-wise FFT (4096 => 8192)
-        let mut ext_blobs: Vec<Vec<FsFr>> = blobs
-            .into_iter()
-            .map(|row| {
-                let odds = row_fft.das_fft_extension(&row).unwrap();
-                row.into_iter()
-                    .zip(odds.into_iter())
-                    .flat_map(|(even, odd)| vec![even.clone(), odd]) // Interleave even and odd elements
-                    .collect::<Vec<FsFr>>()
-            })
-            .collect();
-
-        // Step 2: Column-wise FFT (256 => 512)
-
-        // Push empty rows
-        for _ in 0..n_rows {
-            ext_blobs.push(vec![FsFr::zero(); 2*n_cols])
-        }
-
-        // Temporary column vector
-        let mut column_vector_tmp = vec![FsFr::zero(); n_rows];
-
-        for i_col in 0..2*n_cols {
-
-            // Collect values in vector
-            for i_row in (0..n_rows) {
-                column_vector_tmp[i_row] = ext_blobs[i_row][i_col];
-            }
-            // Expand
-            let exp_col = col_fft.das_fft_extension(&*column_vector_tmp).unwrap();
-            // Iterate over column and write value in each row
-            for i_row in (0..n_rows) {
-                ext_blobs[n_rows + i_row][i_col] = exp_col[i_row];
-            }
-        }
-
-        for i in 0..n_rows {
-            for j in 0..n_cols {
-                let a = blobs[i][j];
-                let b = ext_blobs[i][j*2];
-                assert_eq!(a,b);
-            }
-        }
-        */
-/*
-        let commitments: Vec<FsG1> = ext_blobs
-            .iter()
-            .map(|blob| blob_to_kzg_commitment_rust(blob, ts).unwrap())
-            .collect();
-*/
-
-
-/*
-        let proofs: Vec<FsG1> = ext_blobs
-            .iter()
-            .zip(commitments.iter())
-            .map(|(blob, commitment)| compute_blob_kzg_proof_rust(blob, commitment, ts).unwrap())
-            .collect();
-*/
-        /*
-        let ext_blobs_c: Vec<Scalar> = from_limbs(
-            ext_blobs.iter()
-                .flat_map(|blob| {
-                    blob.iter().flat_map(|element| {
-                        element.to_bytes().chunks_exact(4)
-                            .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect::<Vec<_>>()
-                    })
-                })
-                .collect(),
-            SCALAR_LIMBS,
-            Scalar::from_limbs_be
-        );
-        */
 
         let d_in: Vec<Scalar> = from_limbs(
             blobs.iter()
                 .flat_map(|blob| {
                     blob.iter().flat_map(|element| {
                         element.to_bytes().chunks_exact(4)
+                            //.map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect::<Vec<_>>()
                             .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect::<Vec<_>>()
                     })
                 })
@@ -165,15 +73,7 @@ impl DASScheme<FsFrShardedBlobs> for CudaKZG4844 {
                                           .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect::<Vec<_>>()
                                   })
                                   .collect(), SCALAR_LIMBS, Scalar::from_limbs_be);
-        /*
-        let S: Vec<icicle_utils::field::Point> = ts.secret_g1.iter().map(|point| {
-            icicle_utils::field::Point {
-                x: BaseField { s: u64_to_u32(point.x().0.l) },
-                y: BaseField { s: u64_to_u32(point.y().0.l) },
-                z: BaseField { s: u64_to_u32(point.z().0.l) },
-            }
-        }).collect();
-        */
+
 
         // make s simply the srs concatenated with itself, this is definitely wrong but allows us to make some computations
         let s = vec![srs.clone(); 2].concat();
@@ -185,7 +85,7 @@ impl DASScheme<FsFrShardedBlobs> for CudaKZG4844 {
         //TODO: branches and many steps can be parallel
         ///////////////////
         let mut c_rows = d_in.clone();
-        let pre_time = Instant::now();
+        // let pre_time = Instant::now();
 
         //C_rows = INTT_rows(D_in)
         intt_batch(&mut c_rows, m_points, 0);
@@ -314,186 +214,6 @@ impl DASScheme<FsFrShardedBlobs> for CudaKZG4844 {
             .map(|row| list_to_reverse_bit_order(row))
             .collect::<Vec<_>>();
 
-        fn ps(s: Scalar) -> u8 {
-            (s.s.s[0] & 0xff) as u8
-        }
-
-        /*
-        let extract_submatrix = |matrix: &[Scalar], i: usize, j: usize, ma_len: usize| -> Vec<Vec<u8>> {
-            let size = 8;
-            let mut submatrix = Vec::with_capacity(size);
-            for k in 0..size {
-                let mut row = Vec::with_capacity(size);
-                for m in 0..size {
-                    let original_index = (i + k) * ma_len + (j + m);
-                    row.push(ps(matrix[original_index]));
-                }
-                submatrix.push(row);
-            }
-
-            submatrix
-        };
-
-        let extract_submatrix_vec = |matrix: &[Vec<Scalar>], i: usize, j: usize| -> Vec<Vec<u8>> {
-            let size = 8;
-            let mut submatrix = Vec::with_capacity(size);
-            for k in 0..size {
-                let mut row = Vec::with_capacity(size);
-                for m in 0..size {
-                    row.push(ps(matrix[(i + k)][j+m]));
-                }
-                submatrix.push(row);
-            }
-
-            submatrix
-        };
-
-        fn print_matrix(matrix: &Vec<Vec<u8>>) {
-            for row in matrix {
-                for &val in row {
-                    print!("{:02x} ", val); // Print each value in hexadecimal format
-                }
-                println!(); // New line after each row
-            }
-        }
-
-        fn print_vec(vec: &Vec<FsFr>) {
-            for limb in from_limbs(
-                        vec.iter().flat_map(|element| {
-                            element.to_bytes().chunks_exact(4)
-                                .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect::<Vec<_>>()
-                        })
-                    .collect(),
-                SCALAR_LIMBS,
-                Scalar::from_limbs_be) {
-                let u = ps(limb);
-                print!("{:02x} ", u);
-            }
-            println!();
-        }
-
-        let n_rows = blobs.len();
-        let n_cols = blobs[0].len();
-        let row_fft = FsFFTSettings::new(n_cols.ilog2() as usize + 1).unwrap();
-        let col_fft = FsFFTSettings::new(n_rows.ilog2() as usize + 1).unwrap();
-
-        assert_eq!(u_set.expanded_roots_of_unity, col_fft.expanded_roots_of_unity);
-        assert_eq!(w_set.expanded_roots_of_unity, row_fft.expanded_roots_of_unity);
-
-        // Step 1: Row-wise FFT (4096 => 8192)
-        // Create an empty vector to hold the extended blobs
-        let mut ext_blobs: Vec<Vec<FsFr>> = Vec::with_capacity(n_rows);
-
-        // Iterate over each row in blobs
-        for i in 0..n_rows {
-            let row = blobs[i].clone(); // Clone the current row
-            let odds = row_fft.das_fft_extension(&row).unwrap(); // Get the odds via FFT extension
-
-            // Create a new vector for the extended row
-            let mut extended_row: Vec<FsFr> = Vec::with_capacity(n_cols * 2);
-
-            // Interleave even and odd elements
-            for j in 0..n_cols {
-                extended_row.push(row[j]); // Add the even element
-                extended_row.push(odds[j]); // Add the odd element
-            }
-
-            // Push the extended row into ext_blobs
-            ext_blobs.push(extended_row);
-        }
-
-        // Step 2: Column-wise FFT (256 => 512)
-
-        // Push empty rows
-        for _ in (0..n_rows) {
-            ext_blobs.push(vec![FsFr::zero(); 2*n_cols])
-        }
-
-        // Temporary column vector
-        let mut column_vector_tmp = vec![FsFr::zero(); n_rows];
-
-        for i_col in (0..(2*n_cols)) {
-
-            // Collect values in vector
-            for i_row in (0..n_rows) {
-                column_vector_tmp[i_row] = ext_blobs[i_row][i_col].clone();
-            }
-            // Expand
-            let exp_col = col_fft.das_fft_extension(&*column_vector_tmp).unwrap();
-            // Iterate over column and write value in each row
-            for i_row in (0..n_rows) {
-                ext_blobs[n_rows + i_row][i_col] = exp_col[i_row];
-            }
-        }
-
-        for i in (0..n_rows) {
-            for j in (0..n_cols) {
-                let a = blobs[i][j];
-                let b = ext_blobs[i][j*2];
-                assert_eq!(a,b);
-            }
-        }
-        /*
-                let commitments: Vec<FsG1> = ext_blobs
-                    .iter()
-                    .map(|blob| blob_to_kzg_commitment_rust(blob, ts).unwrap())
-                    .collect();
-        */
-        let commitments = vec![];
-
-
-        /*
-                let proofs: Vec<FsG1> = ext_blobs
-                    .iter()
-                    .zip(commitments.iter())
-                    .map(|(blob, commitment)| compute_blob_kzg_proof_rust(blob, commitment, ts).unwrap())
-                    .collect();
-        */
-        let ext_blobs_c: Vec<Scalar> = from_limbs(
-            (&ext_blobs).iter()
-                .flat_map(|blob| {
-                    blob.iter().flat_map(|element| {
-                        element.to_bytes().chunks_exact(4)
-                            .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect::<Vec<_>>()
-                    })
-                })
-                .collect(),
-            SCALAR_LIMBS,
-            Scalar::from_limbs_be
-        );
-
-        for i in (0..n_rows) {
-            for j in (0..n_cols) {
-                let a = d_in[i * M_POINTS + j];
-                let b = d_b4rbo[i][j * 2];
-                assert_eq!(a,b);
-            }
-        }
-
-        for i in (0..n_rows) {
-            for j in (0..n_cols) {
-                let a = d_in[i * M_POINTS + j];
-                let b = ext_blobs_c[i * (M_POINTS*2) + j*2];
-                assert_eq!(a,b);
-            }
-        }
-
-        let c_cuda = extract_submatrix_vec(&d_b4rbo, 0, 0);
-        let c_rust = extract_submatrix(&ext_blobs_c, 0, 0, M_POINTS*2);
-
-        println!("rust");
-        print_matrix(&c_rust);
-        println!("cuda");
-        print_matrix(&c_cuda);
-
-        for i in (0..N_ROWS) {
-            for j in (0..2*M_POINTS) {
-                let a = d_b4rbo[i][j];
-                let b = ext_blobs_c[i * (M_POINTS*2) + j];
-                assert_eq!(a, b);
-            }
-        }
-        */
 
         // println!("Branch2 {:0.3?}", br2_time.elapsed());
 
@@ -505,7 +225,7 @@ impl DASScheme<FsFrShardedBlobs> for CudaKZG4844 {
         let mut d1 = vec![Point::infinity(); (2 * n_rows) * (2 * m_points / L)];
 
         ////////////////////////////////
-        let br3_time = Instant::now();
+        // let br3_time = Instant::now();
         multp_vec(&mut d0, &d_b4rbo_flat, 0);
         // println!("mult batch d0 {:0.3?}", br3_time.elapsed());
 
@@ -537,12 +257,13 @@ impl DASScheme<FsFrShardedBlobs> for CudaKZG4844 {
 
         // println!("final check");
 
+        /* Bitorder reversing unnecessary?
         let p = q_
             .iter()
             .map(|row| list_to_reverse_bit_order(&row.clone()))
             .collect::<Vec<_>>()
             .to_vec();
-
+        */
 
 
         //final assertion
