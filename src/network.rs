@@ -1,15 +1,16 @@
-use tokio::{net::{TcpStream, TcpListener}, io::{AsyncWriteExt, AsyncReadExt}};
-use bincode::{Encode, Decode, config};
-use std::error::Error;
-use kzg::{Fr, G1};
-use rust_kzg_blst::types::fr::FsFr;
-use rust_kzg_blst::types::g1::FsG1;
-use crate::schemes::{eip_4844_var, DASScheme};
-use crate::schemes::cuda_kzg4844_fast_danksharding::CudaKZG4844;
 use crate::schemes::das_fri::{FRIDASScheme, FRIProofPack};
+use crate::schemes::{eip_4844_var, DASScheme};
+use bincode::{config, Decode, Encode};
+use kzg::G1;
+use rust_kzg_blst::types::g1::FsG1;
+use std::error::Error;
+use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpStream};
+use crate::schemes::cuda_kzg4844_fast_danksharding::CudaKZG4844;
+use crate::schemes::das_stir::{STIRDASScheme, STIRProofPack};
 use crate::schemes::rust_kzg_eip4844::{FsFrShardedBlobs, RustKZG4844};
 
-pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FRIProofPack>> = || Box::new(FRIDASScheme::new());
+pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<STIRProofPack>> = || Box::new(STIRDASScheme::new());
+//pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FRIProofPack>> = || Box::new(FRIDASScheme::new());
 //pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FsFrShardedBlobs>> = || Box::new(CudaKZG4844 {});
 //pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FsFrShardedBlobs>> = || Box::new(RustKZG4844 {});
 

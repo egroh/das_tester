@@ -97,7 +97,8 @@ pub fn verify(commitments: Vec<FsG1>, proofs: Vec<FsG1>, blobs: &Vec<Vec<FsFr>>,
 }
 
 pub(crate) fn size_metrics(commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
-    SizeMetrics::new(commitments.len() * BYTES_PER_G1, proofs.len() * BYTES_PER_G1, sharded_data.content.len() * BYTES_PER_FIELD_ELEMENT)
+    // Assume uniform length of second vectors in sharded_data
+    SizeMetrics::new(commitments.len() * BYTES_PER_G1, proofs.len() * BYTES_PER_G1, sharded_data.content.len() * sharded_data.content[0].len() * BYTES_PER_FIELD_ELEMENT)
 }
 
 pub struct FsFrShardedBlobs {

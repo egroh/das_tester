@@ -1,4 +1,3 @@
-use std::io::{Cursor, Read, Write};
 use std::time::Instant;
 use bincode::{Decode, Encode};
 use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial, Polynomial};
@@ -39,10 +38,10 @@ type F = fields::Field192;
 pub struct FRIProofPack {
     commitment: Commitment<MerkleTreeParams<F>>,
     proof: Proof<F, MerkleTreeParams<F>>,
+    sharded_data: DensePolynomial<F>,
     starting_degree: usize,
     stopping_degree: usize,
 }
-// Manually implement Encode
 // Manually implement Encode
 impl Encode for FRIProofPack {
     fn encode<E: bincode::enc::Encoder>(&self, encoder: &mut E) -> Result<(), bincode::error::EncodeError> {
@@ -55,9 +54,15 @@ impl Encode for FRIProofPack {
         self.commitment.serialize_compressed(&mut commitment_bytes)
             .map_err(|_| bincode::error::EncodeError::OtherString("Commitment serialization failed".into()))?;
 
+        let mut sharded_data_bytes = Vec::new();
+        self.sharded_data.serialize_compressed(&mut sharded_data_bytes)
+            .map_err(|_| bincode::error::EncodeError::OtherString("Commitment serialization failed".into()))?;
+
+
         // Encode each component using bincode
         proof_bytes.encode(encoder)?;
         commitment_bytes.encode(encoder)?;
+        sharded_data_bytes.encode(encoder)?;
         self.starting_degree.encode(encoder)?;
         self.stopping_degree.encode(encoder)?;
 
@@ -71,6 +76,7 @@ impl Decode for FRIProofPack {
         // Decode byte arrays from bincode
         let proof_bytes: Vec<u8> = Decode::decode(decoder)?;
         let commitment_bytes: Vec<u8> = Decode::decode(decoder)?;
+        let sharded_bytes: Vec<u8> = Decode::decode(decoder)?;
         let starting_degree: usize = Decode::decode(decoder)?;
         let stopping_degree: usize = Decode::decode(decoder)?;
 
@@ -81,9 +87,13 @@ impl Decode for FRIProofPack {
         let commitment = Commitment::<MerkleTreeParams<F>>::deserialize_compressed(&commitment_bytes[..])
             .map_err(|_| bincode::error::DecodeError::OtherString("Commitment deserialization failed".into()))?;
 
+        let sharded_data = DensePolynomial::<F>::deserialize_compressed(&sharded_bytes[..])
+            .map_err(|_| bincode::error::DecodeError::OtherString("Commitment deserialization failed".into()))?;
+
         Ok(Self {
             proof,
             commitment,
+            sharded_data,
             starting_degree,
             stopping_degree,
         })
@@ -113,7 +123,7 @@ impl FRIDASScheme {
     }
 }
 impl DASScheme<FRIProofPack> for FRIDASScheme {
-    fn prove(&self, blobs: &Vec<Vec<FsFr>>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FRIProofPack) {
+    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FRIProofPack) {
 
         //use merkle_tree::poseidon as merkle_tree;
 
@@ -143,7 +153,7 @@ impl DASScheme<FRIProofPack> for FRIDASScheme {
 
         // let fri_prover_time = Instant::now();
         let prover = FriProver::new(params.clone());
-        let (commitment, witness) = prover.commit(poly);
+        let (commitment, witness) = prover.commit(poly.clone());
 
         let proof = prover.prove(witness.clone());
         // dbg!(fri_prover_time.elapsed());
@@ -152,10 +162,10 @@ impl DASScheme<FRIProofPack> for FRIDASScheme {
         // dbg!(prover_hashes);
         // HashCounter::reset();
 
-
         (vec![], vec![], FRIProofPack {
             commitment,
             proof,
+            sharded_data: poly,
             starting_degree,
             stopping_degree,
         })
@@ -202,8 +212,8 @@ impl DASScheme<FRIProofPack> for FRIDASScheme {
     }
 
     fn size_metrics(&self, _commitments: &Vec<FsG1>, _proofs: &Vec<FsG1>,  pack: &FRIProofPack) -> SizeMetrics {
-        //TODO size is zero?
-        SizeMetrics::new(pack.commitment.compressed_size(), pack.proof.compressed_size(), 0)
+        // Field192 field element has a size of 24 bytes
+        SizeMetrics::new(pack.commitment.compressed_size(), pack.proof.compressed_size(), pack.sharded_data.len() * 24)
     }
 }
 

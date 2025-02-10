@@ -137,7 +137,7 @@ pub fn generate_2d_benchmark_data<F, D, A>(
     blob_counts: &[usize],
     prove_verify: F,
     auxiliary_data: &A,
-) -> Vec<(usize, usize, TimeMetrics, TimeMetrics)>
+) -> Vec<(usize, usize, TimeMetrics, TimeMetrics, SizeMetrics)>
 where
     F: Fn(&dyn DASScheme<D>, &Vec<Vec<FsFr>>, &FsKZGSettings, &A) -> (Metrics, bool) + Send + Sync,
     A: Send + Sync,
@@ -157,6 +157,7 @@ where
 
                 for &elements_per_blob in blob_sizes {
                     let mut runs_metrics = vec![];
+                    let mut size_metrics = None;
 
                     for _ in 0..num_runs {
                         let blobs = generate_blobs(blob_count, elements_per_blob, &mut rng);
@@ -167,10 +168,11 @@ where
                             "Blobs: {}, Elements/Blob: {}, Generation Time: {:.6}s, Verification Time: {:.6}s, Total Time: {:.6}s, Verified: {verified}, Total Proof Commit: {}B",
                             blob_count, elements_per_blob, metrics.time.generation_time, metrics.time.verification_time, metrics.time.total_time, metrics.size.total_size
                         );
+                        size_metrics = Some(metrics.size);
                         runs_metrics.push(metrics.time);
                     }
                     let (mean_metrics, stddev_metrics) = calculate_statistics(&*runs_metrics);
-                    results.lock().unwrap().push((blob_count, elements_per_blob, mean_metrics, stddev_metrics));
+                    results.lock().unwrap().push((blob_count, elements_per_blob, mean_metrics, stddev_metrics, size_metrics.unwrap()));
                 }
             });
         });
@@ -179,9 +181,9 @@ where
     sorted_results.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
     println!("\nPGFPlots Data Format:");
-    println!("blob_count elements_per_blob mean_time stddev");
-    for (count, size, mean, stddev) in &sorted_results {
-        println!("{} {} {:.6} {:.6}", count, size, mean.total_time, stddev.total_time);
+    println!("blob_count elements_per_blob mean_time stddev_time generation_time transmission_time verification_time sharded_size");
+    for (count, size, mean, stddev, size_metrics) in &sorted_results {
+        println!("{} {} {:.6} {:.6} {:.6} {:.6} {:.6} {}", count, size, mean.total_time, stddev.total_time, mean.generation_time, mean.transmission_time, mean.verification_time, size_metrics.sharded_size);
     }
 
     sorted_results
@@ -240,18 +242,9 @@ pub fn bench_testing<D: Send + Sync>(
     // Output results in LaTeX-compatible format
     println!("LATeX Plot Data:");
     println!("MAX_COUNT AVG_TIME");
-    for (_, blob_count, avg, _) in metrics {
+    for (_, blob_count, avg, _, _) in metrics {
         println!("({}, {:.6})", blob_count, avg.total_time);
     }
-}
-
-fn u64_to_u32(input: [u64; 6]) -> [u32; 12] {
-    input
-        .iter()
-        .flat_map(|&val| [(val >> 32) as u32, (val & 0xFFFFFFFF) as u32])
-        .collect::<Vec<u32>>()
-        .try_into()
-        .unwrap()
 }
 
 pub fn generate_random_blob_bytes(

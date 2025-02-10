@@ -105,7 +105,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("Prover connecting to verifier at {}", args.address);
 
 
-    let blob_counts: &[usize] = &[8, 16, 32];
+    let blob_counts: &[usize] = &[32, 64, 128];
     let blob_sizes: &[usize] = &[4096];
     let num_runs: usize = 1;
 

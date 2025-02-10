@@ -46,7 +46,7 @@ async fn handle_connection(
                 let commitments = package.commitments_as_fsg1()?;
                 let proofs = package.proofs_as_fsg1()?;
 
-                let verified = das_scheme.verify(&blobs, commitments, proofs, &compute_challenge, &ts);
+                let verified = das_scheme.verify(commitments, proofs, &blobs, &compute_challenge, &ts);
                 let verification_time = start_verify.elapsed().as_secs_f64();
 
                 // Send metrics back

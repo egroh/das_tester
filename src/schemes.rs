@@ -11,6 +11,7 @@ pub mod cuda_kzg4844_fast_danksharding;
 pub mod eip_4844_var;
 pub mod rust_kzg_eip4844;
 pub mod das_fri;
+pub mod das_stir;
 
 pub trait DASScheme<ShardedData>: Send {
     fn prove(&self, input_data: &Vec<Vec<FsFr>>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, ShardedData);
