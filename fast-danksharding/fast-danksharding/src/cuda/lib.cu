@@ -53,6 +53,7 @@ extern "C" int sum_of_points(projective_t *out, projective_t in[], size_t nof_ro
 {
     try
     {
+        (void)device_id; // Suppress unused parameter warning
         point_sum<projective_t>(out, in, nof_rows, nof_cols, l);
 
         return CUDA_SUCCESS;
@@ -62,4 +63,6 @@ extern "C" int sum_of_points(projective_t *out, projective_t in[], size_t nof_ro
         printf("error %s", ex.what()); // TODO: error code and message
         // out->z = 0; //TODO: .set_infinity()
     }
+
+    return CUDA_ERROR_UNKNOWN; // Ensure function always returns a value
 }
