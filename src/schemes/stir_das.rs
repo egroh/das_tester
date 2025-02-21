@@ -1,7 +1,7 @@
-use std::time::Instant;
 use bincode::{Decode, Encode};
+use std::time::Instant;
 use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial, Polynomial};
-use stir::ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress};
+use stir::ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use stir::crypto::fs::blake3::default_fs_config;
 
 use stir::{
@@ -10,8 +10,6 @@ use stir::{
         fs::blake3::{Blake3Config, Sponge},
         merkle_tree::{self, HashCounter},
     },
-    fri::Fri,
-    ldt::{LowDegreeTest},
     parameters::{Parameters, SoundnessType}
     ,
 };
@@ -19,10 +17,10 @@ use stir::{
 use crate::network::SizeMetrics;
 use stir::ark_ff::PrimeField;
 use stir::crypto::merkle_tree::sha3::MerkleTreeParams;
-use stir::stir::common::{Commitment, Proof};
-use stir::stir::prover::{StirProver, Witness};
-use stir::stir::verifier::StirVerifier;
 use stir::ldt::{Prover, Verifier};
+use stir::stir::common::{Commitment, Proof};
+use stir::stir::prover::StirProver;
+use stir::stir::verifier::StirVerifier;
 
 use crate::schemes::DASScheme;
 use kzg::Fr;
@@ -124,7 +122,7 @@ impl STIRDASScheme {
     }
 }
 impl DASScheme<STIRProofPack> for STIRDASScheme {
-    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, STIRProofPack) {
+    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, _ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, STIRProofPack) {
 
         //use merkle_tree::poseidon as merkle_tree;
 

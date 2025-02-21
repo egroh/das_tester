@@ -1,11 +1,10 @@
-use std::env::set_current_dir;
-use kzg::{FFTSettings, KZGSettings, Poly};
 use rand::Rng;
+use std::env::set_current_dir;
 use std::fs::File;
 use std::io::Read;
 use std::time::Instant;
 
-use crate::schemes::eip_4844_var::{bytes_to_blob, compute_challenge, load_trusted_setup_rust, load_trusted_setup_string, BYTES_PER_FIELD_ELEMENT, BYTES_PER_G1, TRUSTED_SETUP_PATH};
+use crate::schemes::eip_4844_var::{bytes_to_blob, compute_challenge, load_trusted_setup_rust, load_trusted_setup_string, BYTES_PER_FIELD_ELEMENT, TRUSTED_SETUP_PATH};
 use crate::schemes::DASScheme;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
@@ -232,12 +231,11 @@ pub fn bench_testing<D: Send + Sync>(
     das_scheme_factory: fn() -> Box<dyn DASScheme<D>>,
 )
 {
-    const MAX_COUNTS: &[usize] = &[8]; // Test different MAX_COUNT values
-    const NUM_TRIES: usize = 1; // Number of tries for each MAX_COUNT, set to 1 for testing
+    let repetition_number: usize = 1;
+    let elements_per_blob = [4];
+    let number_of_blobs = [4];
 
-    let elements_per_blob = [16];
-
-    let metrics = generate_2d_benchmark_data(das_scheme_factory, NUM_TRIES, &elements_per_blob, MAX_COUNTS, perform_proving_and_verification, &());
+    let metrics = generate_2d_benchmark_data(das_scheme_factory, repetition_number, &elements_per_blob, &number_of_blobs, perform_proving_and_verification, &());
 
     // Output results in LaTeX-compatible format
     println!("LATeX Plot Data:");
@@ -259,8 +257,10 @@ pub fn generate_random_blob_bytes(
     for i in 0..field_elements_per_blob {
         arr[i * BYTES_PER_FIELD_ELEMENT] = 0;
     }
+
     arr
 }
+
 
 pub fn load_trusted_setup_filename_rust(filepath: &str) -> Result<FsKZGSettings, String> {
     let mut file = File::open(filepath).map_err(|_| "Unable to open file".to_string())?;

@@ -5,12 +5,12 @@ use blst::{blst_fp, blst_p1};
 use ::fast_danksharding::icicle_utils::field::BaseField;
 use ::fast_danksharding::icicle_utils::field::{Scalar, SCALAR_LIMBS};
 use ::fast_danksharding::icicle_utils::utils::u64_vec_to_u32_vec;
-use kzg::{FFTSettings, Fr, G1GetFp, KZGSettings, Poly, G1};
+use kzg::{FFTSettings, Fr, G1GetFp, G1};
 
 
 use crate::network::SizeMetrics;
-use crate::schemes::rust_kzg_eip4844::FsFrShardedBlobs;
-use crate::schemes::{rust_kzg_eip4844, DASScheme};
+use crate::schemes::kzg_rust::FsFrShardedBlobs;
+use crate::schemes::{kzg_rust, DASScheme};
 use rust_kzg_blst::types::fft_settings::FsFFTSettings;
 use rust_kzg_blst::types::{
     fr::FsFr,
@@ -21,8 +21,8 @@ use rust_kzg_blst::types::{
 };
 use stir::ark_std::iterable::Iterable;
 
-pub struct CudaKZG4844 {}
-impl DASScheme<FsFrShardedBlobs> for CudaKZG4844 {
+pub struct KZG4844ICICLE {}
+impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
     fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
 
         let d_in: Vec<Scalar> = from_limbs(
@@ -252,7 +252,7 @@ impl DASScheme<FsFrShardedBlobs> for CudaKZG4844 {
         ecntt_batch(&mut delta1, 2 * n_rows, 0);
         // println!("ecntt batch for delta1 {:0.3?}", br3_time.elapsed());
 
-        let q_ = split_vec_to_matrix(&delta1, 2 * n_rows);
+        let _q_ = split_vec_to_matrix(&delta1, 2 * n_rows);
 
 
         // println!("final check");
@@ -291,11 +291,11 @@ impl DASScheme<FsFrShardedBlobs> for CudaKZG4844 {
     }
 
     fn verify(&self, commitments: Vec<FsG1>, proofs: Vec<FsG1>, sharded_data: &FsFrShardedBlobs, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
-        rust_kzg_eip4844::verify(commitments, proofs, &sharded_data.content, challenge_function, ts)
+        kzg_rust::verify(commitments, proofs, &sharded_data.content, challenge_function, ts)
     }
 
     fn size_metrics(&self, commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
-        rust_kzg_eip4844::size_metrics(commitments, proofs, sharded_data)
+        kzg_rust::size_metrics(commitments, proofs, sharded_data)
     }
 }
 
@@ -340,13 +340,6 @@ pub fn scalars_to_fsfrs(scalars: &[Scalar]) -> Vec<FsFr> {
             FsFr::from_bytes(&bytes)
                 .expect("Invalid scalar bytes for FsFr")
         })
-        .collect()
-}
-
-fn regroup_fsfrs(fsfrs: Vec<FsFr>, blob_size: usize) -> Vec<Vec<FsFr>> {
-    fsfrs
-        .chunks(blob_size)
-        .map(|chunk| chunk.to_vec())
         .collect()
 }
 

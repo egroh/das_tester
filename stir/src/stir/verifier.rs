@@ -212,7 +212,7 @@ where
             .all(|(point, value)| proof.final_polynomial.evaluate(&point) == value)
     }
 
-    fn verify_opening(&self, opening: &Self::Opening, indices: Vec<usize>, merkle_tree: &MerkleTree<MerkleConfig>) -> bool {
+    fn verify_opening(&self, _opening: &Self::Opening, _indices: Vec<usize>, _merkle_tree: &MerkleTree<MerkleConfig>) -> bool {
         todo!()
     }
 }

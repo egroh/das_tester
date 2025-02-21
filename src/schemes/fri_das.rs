@@ -1,7 +1,7 @@
-use std::time::Instant;
 use bincode::{Decode, Encode};
+use std::time::Instant;
 use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial, Polynomial};
-use stir::ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress};
+use stir::ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use stir::crypto::fs::blake3::default_fs_config;
 
 use stir::{
@@ -9,9 +9,9 @@ use stir::{
         fields,
         fs::blake3::{Blake3Config, Sponge},
         merkle_tree::{self, HashCounter},
-    },
-    fri::Fri,
-    ldt::{LowDegreeTest},
+    }
+    ,
+    ldt::LowDegreeTest,
     parameters::{Parameters, SoundnessType}
     ,
 };
@@ -20,7 +20,7 @@ use crate::network::SizeMetrics;
 use stir::ark_ff::PrimeField;
 use stir::crypto::merkle_tree::sha3::MerkleTreeParams;
 use stir::fri::common::{Commitment, Proof};
-use stir::fri::prover::{FriProver, Witness};
+use stir::fri::prover::FriProver;
 use stir::fri::verifier::FriVerifier;
 use stir::ldt::{Prover, Verifier};
 
@@ -123,7 +123,7 @@ impl FRIDASScheme {
     }
 }
 impl DASScheme<FRIProofPack> for FRIDASScheme {
-    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FRIProofPack) {
+    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, _ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FRIProofPack) {
 
         //use merkle_tree::poseidon as merkle_tree;
 

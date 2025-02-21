@@ -1,6 +1,6 @@
 use crate::schemes::eip_4844_var::{blob_to_kzg_commitment_rust, compute_blob_kzg_proof_rust, verify_blob_kzg_proof_rust, BYTES_PER_FIELD_ELEMENT, BYTES_PER_G1};
 use bincode::{Decode, Encode};
-use kzg::{FFTSettings, Fr, Poly, DAS};
+use kzg::{FFTSettings, Fr, DAS};
 
 use crate::schemes::DASScheme;
 use rust_kzg_blst::types::{
@@ -13,9 +13,9 @@ use rust_kzg_blst::types::{
 use stir::ark_std::iterable::Iterable;
 use crate::network::SizeMetrics;
 
-pub struct RustKZG4844 {}
-impl DASScheme<FsFrShardedBlobs> for RustKZG4844 {
-    fn prove(&self, blobs: &Vec<Vec<FsFr>>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
+pub struct KZG4844Rust {}
+impl DASScheme<FsFrShardedBlobs> for KZG4844Rust {
+    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
         let n_rows = blobs.len();
         let n_cols = blobs[0].len();
         let row_fft = FsFFTSettings::new(n_cols.ilog2() as usize + 1).unwrap();

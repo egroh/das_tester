@@ -4,13 +4,12 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-rust_kzg_blst = { git = "https://github.com/sifraitech/rust-kzg.git", package = "rust-kzg-blst" }
-kzg = { git = "https://github.com/sifraitech/rust-kzg.git", package = "kzg", features = ["rand"] }
-# fast_danksharding = {git = "https://github.com/ingonyama-zk/fast-danksharding", package = "fast-danksharding"}
+rust_kzg_blst = { git = "https://github.com/grandinetech/rust-kzg.git", package = "rust-kzg-blst", features = [], rev = "47ad5ffb088db671922ec3e56b752ecde6d3b755"}
+kzg = { git = "https://github.com/grandinetech/rust-kzg.git", package = "kzg", features = ["rand"], rev = "47ad5ffb088db671922ec3e56b752ecde6d3b755"}
 fast_danksharding = { path = "fast-danksharding/fast-danksharding", package="fast-danksharding"}
 stir = { path = "stir", package="stir"}
 criterion = "0.5.1"
-rand = "0.8.5"
+rand = "0.9.0"
 sha2 = "0.10.8"
 siphasher = "1.0.1"
 blst = "0.3.13"
