@@ -9,10 +9,6 @@ use crate::schemes::kzg_icicle::KZG4844ICICLE;
 use crate::schemes::stir_das::{STIRDASScheme, STIRProofPack};
 use crate::schemes::kzg_rust::{FsFrShardedBlobs, KZG4844Rust};
 
-pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<STIRProofPack>> = || Box::new(STIRDASScheme::new());
-//pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FRIProofPack>> = || Box::new(FRIDASScheme::new());
-//pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FsFrShardedBlobs>> = || Box::new(CudaKZG4844 {});
-//pub static DAS_SCHEME_FACTORY: fn() -> Box<dyn DASScheme<FsFrShardedBlobs>> = || Box::new(RustKZG4844 {});
 
 /// Represents a network message, which can either be metrics or a proof package.
 #[derive(Encode, Decode, Debug)]

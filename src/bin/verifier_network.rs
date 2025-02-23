@@ -1,10 +1,9 @@
 use clap::Parser;
 use das_tester::das_executor::load_trusted_setup_filename_rust;
-use das_tester::network::{ControlMessage, DAS_SCHEME_FACTORY};
+use das_tester::network::{ControlMessage};
 use das_tester::network::{receive_message, send_message, NetworkMessage, VerifierMetrics};
 use das_tester::schemes::eip_4844_var::{compute_challenge, TRUSTED_SETUP_PATH};
-use das_tester::schemes::rust_kzg_eip4844::RustKZG4844;
-use das_tester::schemes::DASScheme;
+use das_tester::schemes::{DASScheme, FRIDASSCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, STIRDASSCHEME_FACTORY};
 use std::env::set_current_dir;
 use std::process::exit;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -12,12 +11,16 @@ use bincode::config;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
 // verifier_main.rs
 use tokio::net::{TcpListener, TcpStream};
-
+use das_tester::schemes;
+use das_tester::schemes::stir_das::STIRDASScheme;
 
 #[derive(Parser)]
 struct Args {
     #[arg(short, long, default_value = "127.0.0.1:8080")]
     address: String,
+
+    #[arg(short, long, default_value = "KZG4844Rust")]
+    scheme: String,
 }
 /// Handles a single connection to the verifier.
 ///
@@ -27,9 +30,10 @@ struct Args {
 /// * `stream` - The TCP stream for the connection.
 /// * `das_scheme` - The DAS scheme instance for proof verification.
 /// * `ts` - The trusted setup used for verification.
-async fn handle_connection(
+async fn handle_connection<S: bincode::Decode>(
     mut stream: TcpStream,
     ts: FsKZGSettings,
+    das_scheme_factory: fn() -> Box<dyn DASScheme<S>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     loop {
         match receive_message(&mut stream).await? {
@@ -37,7 +41,7 @@ async fn handle_connection(
                 // Record time the full message was received
                 let receive_time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
 
-                let das_scheme = DAS_SCHEME_FACTORY();
+                let das_scheme = das_scheme_factory();
 
                 // Verify
                 let start_verify = Instant::now();
@@ -94,10 +98,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("Connection established with {}", addr);
 
         let ts = ts.clone();
+        let scheme_name = args.scheme.clone();
 
         tokio::spawn(async move {
-            if let Err(e) = handle_connection(stream, ts).await {
-                eprintln!("Error handling connection: {}", e);
+
+            // This is not particularly fancy, however this is one of the simplest solutions
+            // Should this if else be avoided, the easiest course of action is to probably get rid
+            // of the generic and downcast in the "verify" function of DASScheme
+            if scheme_name.eq_ignore_ascii_case("STIRDASScheme") {
+                if let Err(e) = handle_connection(stream, ts, STIRDASSCHEME_FACTORY).await {
+                    eprintln!("Error handling connection: {}", e);
+                }
+            } else if scheme_name.eq_ignore_ascii_case("FRIDASScheme") {
+                if let Err(e) = handle_connection(stream, ts, FRIDASSCHEME_FACTORY).await {
+                    eprintln!("Error handling connection: {}", e);
+                }
+            } else if scheme_name.eq_ignore_ascii_case("KZG4844ICICLE") {
+                if let Err(e) = handle_connection(stream, ts, KZG4844ICICLE_FACTORY).await {
+                    eprintln!("Error handling connection: {}", e);
+                }
+            } else if scheme_name.eq_ignore_ascii_case("KZG4844Rust") {
+                if let Err(e) = handle_connection(stream, ts, KZG4844RUST_FACTORY).await {
+                    eprintln!("Error handling connection: {}", e);
+                }
+            } else {
+                panic!("Invalid DAS scheme: {}", scheme_name);
             }
         });
     }
