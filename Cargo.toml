@@ -19,6 +19,7 @@ blake3 = "1.5.5"
 clap = { version = "4.5.11", features = ["derive"] }
 tokio = { version = "1.42.0",  features = ["full"] }
 bincode = "2.0.0-rc.3"
+chrono = "0.4.39"
 
 [[bench]]
 name = "testbench"

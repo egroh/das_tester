@@ -9,11 +9,8 @@ use stir::{
         fields,
         fs::blake3::{Blake3Config, Sponge},
         merkle_tree::{self, HashCounter},
-    }
-    ,
-    ldt::LowDegreeTest,
-    parameters::{Parameters, SoundnessType}
-    ,
+    },
+    parameters::{Parameters, SoundnessType},
 };
 
 use crate::network::SizeMetrics;
@@ -214,6 +211,10 @@ impl DASScheme<FRIProofPack> for FRIDASScheme {
     fn size_metrics(&self, _commitments: &Vec<FsG1>, _proofs: &Vec<FsG1>,  pack: &FRIProofPack) -> SizeMetrics {
         // Field192 field element has a size of 24 bytes
         SizeMetrics::new(pack.commitment.compressed_size(), pack.proof.compressed_size(), pack.sharded_data.len() * 24)
+    }
+
+    fn name(&self) -> &'static str {
+        "FRIDASScheme"
     }
 }
 

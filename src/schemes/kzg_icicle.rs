@@ -10,7 +10,7 @@ use kzg::{FFTSettings, Fr, G1GetFp, G1};
 
 use crate::network::SizeMetrics;
 use crate::schemes::kzg_rust::FsFrShardedBlobs;
-use crate::schemes::{kzg_rust, DASScheme};
+use crate::schemes::{kzg_rust, DASScheme, KZG4844ICICLE_FACTORY};
 use rust_kzg_blst::types::fft_settings::FsFFTSettings;
 use rust_kzg_blst::types::{
     fr::FsFr,
@@ -296,6 +296,10 @@ impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
 
     fn size_metrics(&self, commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
         kzg_rust::size_metrics(commitments, proofs, sharded_data)
+    }
+
+    fn name(&self) -> &'static str {
+        "KZG4844ICICLE"
     }
 }
 

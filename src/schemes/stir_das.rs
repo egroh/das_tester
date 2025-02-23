@@ -214,6 +214,10 @@ impl DASScheme<STIRProofPack> for STIRDASScheme {
         // Field192 field element has a size of 24 bytes
         SizeMetrics::new(pack.commitment.compressed_size(), pack.proof.compressed_size(), pack.sharded_data.len() * 24)
     }
+
+    fn name(&self) -> &'static str {
+        "STIRDASScheme"
+    }
 }
 
 // Convert a single FsFr to arkworks field element

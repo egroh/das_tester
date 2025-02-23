@@ -79,6 +79,10 @@ impl DASScheme<FsFrShardedBlobs> for KZG4844Rust {
     fn size_metrics(&self, commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
         size_metrics(commitments, proofs, sharded_data)
     }
+
+    fn name(&self) -> &'static str {
+        "KZG4844Rust"
+    }
 }
 pub fn verify(commitments: Vec<FsG1>, proofs: Vec<FsG1>, blobs: &Vec<Vec<FsFr>>,  _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
     let mut result = true; // Start with true

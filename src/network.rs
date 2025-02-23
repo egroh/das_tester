@@ -1,13 +1,9 @@
-use crate::schemes::fri_das::{FRIDASScheme, FRIProofPack};
-use crate::schemes::{eip_4844_var, DASScheme};
+use crate::schemes::eip_4844_var;
 use bincode::{config, Decode, Encode};
 use kzg::G1;
 use rust_kzg_blst::types::g1::FsG1;
 use std::error::Error;
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpStream};
-use crate::schemes::kzg_icicle::KZG4844ICICLE;
-use crate::schemes::stir_das::{STIRDASScheme, STIRProofPack};
-use crate::schemes::kzg_rust::{FsFrShardedBlobs, KZG4844Rust};
 
 
 /// Represents a network message, which can either be metrics or a proof package.

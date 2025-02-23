@@ -14,6 +14,8 @@ use rayon::iter::IntoParallelRefIterator;
 use rayon::iter::ParallelIterator;
 use std::sync::{Arc, Mutex};
 
+use crate::csv_writer::write_results_to_csv;
+
 /// A utility function to generate blobs for testing.
 ///
 /// # Arguments
@@ -146,13 +148,13 @@ where
     let results = Arc::new(Mutex::new(Vec::new()));
 
     rayon::ThreadPoolBuilder::new()
-        .num_threads(1) // Use single-threaded processing for deterministic results.
+        .num_threads(1) // Could multithread here for faster execution
         .build()
         .unwrap()
         .install(|| {
             blob_counts.par_iter().for_each(|&blob_count| {
                 let das_scheme = das_scheme_factory();
-                let mut rng = rand::thread_rng();
+                let mut rng = rand::rng();
 
                 for &elements_per_blob in blob_sizes {
                     let mut runs_metrics = vec![];
@@ -179,52 +181,11 @@ where
     let mut sorted_results = Arc::try_unwrap(results).unwrap().into_inner().unwrap();
     sorted_results.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
-    println!("\nPGFPlots Data Format:");
-    println!("blob_count elements_per_blob mean_time stddev_time generation_time transmission_time verification_time sharded_size");
-    for (count, size, mean, stddev, size_metrics) in &sorted_results {
-        println!("{} {} {:.6} {:.6} {:.6} {:.6} {:.6} {}", count, size, mean.total_time, stddev.total_time, mean.generation_time, mean.transmission_time, mean.verification_time, size_metrics.sharded_size);
-    }
+    let algorithm_name = das_scheme_factory().name();
+    // Write results to CSV
+    write_results_to_csv("benchmark", algorithm_name, &sorted_results).expect("Failed to write CSV");
 
     sorted_results
-}
-
-// Optional helper to write data to a file for PGFPlots
-pub fn write_pgfplots_data_file(
-    data: &[(usize, usize, f64, f64)],
-    filename: &str,
-) -> std::io::Result<()> {
-    use std::fs::File;
-    use std::io::Write;
-    use std::collections::HashMap;
-
-    let mut file = File::create(filename)?;
-
-    // Group data by blob count
-    let mut grouped_data: HashMap<usize, Vec<_>> = HashMap::new();
-    for &item in data {
-        grouped_data.entry(item.0).or_insert_with(Vec::new).push(item);
-    }
-
-    // Get sorted blob counts
-    let mut blob_counts: Vec<usize> = grouped_data.keys().cloned().collect();
-    blob_counts.sort();
-
-    // Write header
-    writeln!(file, "blobcount elementsperblob meantime stddev")?;
-
-    // Write grouped data with empty lines between groups
-    for blob_count in blob_counts {
-        let group = &grouped_data[&blob_count];
-
-        for &(count, size, mean, stddev) in group {
-            writeln!(file, "{} {} {:.6} {:.6}", count, size, mean, stddev)?;
-        }
-
-        // Add empty line after each group
-        writeln!(file)?;
-    }
-
-    Ok(())
 }
 
 pub fn bench_testing<D: Send + Sync>(
@@ -235,19 +196,12 @@ pub fn bench_testing<D: Send + Sync>(
     let elements_per_blob = [4];
     let number_of_blobs = [4];
 
-    let metrics = generate_2d_benchmark_data(das_scheme_factory, repetition_number, &elements_per_blob, &number_of_blobs, perform_proving_and_verification, &());
-
-    // Output results in LaTeX-compatible format
-    println!("LATeX Plot Data:");
-    println!("MAX_COUNT AVG_TIME");
-    for (_, blob_count, avg, _, _) in metrics {
-        println!("({}, {:.6})", blob_count, avg.total_time);
-    }
+    let _ = generate_2d_benchmark_data(das_scheme_factory, repetition_number, &elements_per_blob, &number_of_blobs, perform_proving_and_verification, &());
 }
 
 pub fn generate_random_blob_bytes(
     rng: &mut impl Rng,
-    field_elements_per_blob: usize,) -> Vec<u8> {
+    field_elements_per_blob: usize, ) -> Vec<u8> {
     let bytes_per_blob = field_elements_per_blob * BYTES_PER_FIELD_ELEMENT;
     let mut arr = vec![0u8; bytes_per_blob];
     rng.fill(&mut arr[..]);

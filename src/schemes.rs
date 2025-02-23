@@ -23,4 +23,5 @@ pub trait DASScheme<ShardedData>: Send {
     fn prove(&self, input_data: &Vec<Vec<FsFr>>, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, ShardedData);
     fn verify(&self, commitments: Vec<FsG1>, proofs: Vec<FsG1>, sharded_data: &ShardedData,  challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool;
     fn size_metrics(&self, commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &ShardedData) -> SizeMetrics;
+    fn name(&self) -> &'static str;
 }
