@@ -104,13 +104,12 @@ fn network_prove_verify<D: Encode + Decode>(
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
 
-    let stream = Arc::new(Mutex::new(TcpStream::connect(&args.address).await?));
     println!("Prover connecting to verifier at {}", args.address);
+    let stream = Arc::new(Mutex::new(TcpStream::connect(&args.address).await?));
 
-
-    let blob_counts: &[usize] = &[8];
-    let blob_sizes: &[usize] = &[4096];
-    let num_runs: usize = 1;
+    let data_in_n: &[usize] = &[32, 64, 128];
+    let data_in_m: &[usize] = &[4096];
+    let num_runs: usize = 10;
     let scheme_name = args.scheme.clone();
 
     // This is not particularly fancy, however this is one of the simplest solutions
@@ -119,22 +118,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if scheme_name.eq_ignore_ascii_case("STIRDASScheme") {
         generate_2d_benchmark_data(
             STIRDASSCHEME_FACTORY, num_runs,
-            blob_sizes, blob_counts, network_prove_verify, &stream);
+            data_in_m, data_in_n, network_prove_verify, &stream);
 
     } else if scheme_name.eq_ignore_ascii_case("FRIDASScheme") {
         generate_2d_benchmark_data(
             FRIDASSCHEME_FACTORY, num_runs,
-            blob_sizes, blob_counts, network_prove_verify, &stream);
+            data_in_m, data_in_n, network_prove_verify, &stream);
 
     } else if scheme_name.eq_ignore_ascii_case("KZG4844ICICLE") {
         generate_2d_benchmark_data(
             KZG4844ICICLE_FACTORY, num_runs,
-            blob_sizes, blob_counts, network_prove_verify, &stream);
+            data_in_m, data_in_n, network_prove_verify, &stream);
 
     } else if scheme_name.eq_ignore_ascii_case("KZG4844Rust") {
         generate_2d_benchmark_data(
             KZG4844RUST_FACTORY, num_runs,
-            blob_sizes, blob_counts, network_prove_verify, &stream);
+            data_in_m, data_in_n, network_prove_verify, &stream);
     } else {
         panic!("Invalid DAS scheme: {}", scheme_name);
     }
@@ -143,6 +142,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // Shutdown verifier
     send_message(&mut *stream.lock().unwrap(), ControlMessage(ShutdownVerifier)).await?;
+    println!("[Prover] send control message to verifier, exiting.");
 
     Ok(())
 }

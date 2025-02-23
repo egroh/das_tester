@@ -7,7 +7,7 @@ use crate::network::{SizeMetrics, TimeMetrics};
 
 /// The expected CSV header format.
 /// If no file with this header exists, a new numbered file will be created.
-const CSV_HEADER: &str = "timestamp,algorithm,blob_count,elements_per_blob,mean_total_time,\
+const CSV_HEADER: &str = "timestamp,algorithm,data_in_n,data_in_m,mean_total_time,\
 stddev_total_time,mean_generation_time,stddev_generation_time,mean_transmission_time,\
 stddev_transmission_time,mean_verification_time,stddev_verification_time,\
 total_size,commit_size,proof_size,sharded_size";
@@ -48,15 +48,15 @@ pub fn write_results_to_csv(
     }
 
     // Write each row with timestamp and algorithm name
-    for (count, size, mean, stddev, size_metrics) in sorted_results {
+    for (data_in_n, data_in_m, mean, stddev, size_metrics) in sorted_results {
         let timestamp = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
         writeln!(
             file,
             "{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{},{},{}",
             timestamp,
             algorithm,
-            count,
-            size,
+            data_in_n,
+            data_in_m,
             mean.total_time,
             stddev.total_time,
             mean.generation_time,

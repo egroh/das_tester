@@ -65,11 +65,11 @@ async fn handle_connection<S: bincode::Decode>(
             }
             NetworkMessage::ControlMessage(control) => match control {
                 ControlMessage::CloseConnection => {
-                    println!("Closing connection with {}", stream.peer_addr()?);
+                    println!("[Verifier] Got control message, closing connection with {}", stream.peer_addr()?);
                     return Ok(());
                 }
                 ControlMessage::ShutdownVerifier => {
-                    println!("Shutting down verifier");
+                    println!("[Verifier] Got control message, exiting.");
                     exit(0);
                 }
             },
