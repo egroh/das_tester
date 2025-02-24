@@ -35,7 +35,7 @@ fn network_prove_verify<D: Encode + Decode>(
     let (commitments, proofs, sharded_data) = das_scheme.prove(&blobs, &compute_challenge, &ts);
     let generation_time = start_gen.elapsed().as_secs_f64();
 
-    let size_metrics = das_scheme.size_metrics(&proofs, &commitments, &sharded_data);
+    let size_metrics = das_scheme.size_metrics(&commitments, &proofs, &sharded_data);
 
     let package = ProofPackage {
         blobs: bincode::encode_to_vec(&sharded_data, config::standard()).unwrap(),

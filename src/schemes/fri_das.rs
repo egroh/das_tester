@@ -30,6 +30,8 @@ use stir::ark_std::test_rng;
 
 //noinspection RsUnresolvedPath
 use merkle_tree::sha3 as merkle_tree_impl;
+use rust_kzg_blst::types::fft_settings::FsFFTSettings;
+use crate::schemes::kzg_rust::tensor_expansion;
 
 type F = fields::Field192;
 pub struct FRIProofPack {
@@ -120,12 +122,12 @@ impl FRIDASScheme {
     }
 }
 impl DASScheme<FRIProofPack> for FRIDASScheme {
-    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, _ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FRIProofPack) {
+    fn prove(&self, data_in: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, _ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FRIProofPack) {
 
-        //use merkle_tree::poseidon as merkle_tree;
+        let ext_blobs = tensor_expansion(data_in);
 
         let soundness_type = SoundnessType::Conjecture;
-        let poly = convert_to_dense_polynomial::<F>(blobs);
+        let poly = convert_to_dense_polynomial::<F>(&ext_blobs);
         let starting_degree = poly.degree() + 1;
         let stopping_degree = starting_degree / (1 << 6);
 

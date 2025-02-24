@@ -15,48 +15,8 @@ use crate::network::SizeMetrics;
 
 pub struct KZG4844Rust {}
 impl DASScheme<FsFrShardedBlobs> for KZG4844Rust {
-    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
-        let n_rows = blobs.len();
-        let n_cols = blobs[0].len();
-        let row_fft = FsFFTSettings::new(n_cols.ilog2() as usize + 1).unwrap();
-        let col_fft = FsFFTSettings::new(n_rows.ilog2() as usize + 1).unwrap();
-
-        // Step 1: Row-wise FFT (4096 => 8192)
-        let mut ext_blobs: Vec<Vec<FsFr>> = blobs
-            .into_iter()
-            .map(|row| {
-                let odds = row_fft.das_fft_extension(&row).unwrap();
-                row.into_iter()
-                    .zip(odds.into_iter())
-                    .flat_map(|(even, odd)| vec![even.clone(), odd]) // Interleave even and odd elements
-                    .collect::<Vec<FsFr>>()
-            })
-            .collect();
-
-        // Step 2: Column-wise FFT (256 => 512)
-
-        // Push empty rows
-        for _ in 0..n_rows {
-            ext_blobs.push(vec![FsFr::zero(); 2 * n_cols])
-        }
-
-        // Temporary column vector
-        let mut column_vector_tmp = vec![FsFr::zero(); n_rows];
-
-        for i_col in 0..2 * n_cols {
-
-            // Collect values in vector
-            for i_row in 0..n_rows {
-                column_vector_tmp[i_row] = ext_blobs[i_row][i_col];
-            }
-            // Expand
-            let exp_col = col_fft.das_fft_extension(&*column_vector_tmp).unwrap();
-            // Iterate over column and write value in each row
-            for i_row in 0..n_rows {
-                ext_blobs[n_rows + i_row][i_col] = exp_col[i_row];
-            }
-        }
-
+    fn prove(&self, data_in: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
+        let ext_blobs = tensor_expansion(data_in);
         let commitments: Vec<FsG1> = ext_blobs
             .iter()
             .map(|blob| blob_to_kzg_commitment_rust(blob, ts).unwrap())
@@ -100,7 +60,7 @@ pub fn verify(commitments: Vec<FsG1>, proofs: Vec<FsG1>, blobs: &Vec<Vec<FsFr>>,
     result
 }
 
-pub(crate) fn size_metrics(commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
+pub fn size_metrics(commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
     // Assume uniform length of second vectors in sharded_data
     SizeMetrics::new(commitments.len() * BYTES_PER_G1, proofs.len() * BYTES_PER_G1, sharded_data.content.len() * sharded_data.content[0].len() * BYTES_PER_FIELD_ELEMENT)
 }
@@ -162,3 +122,47 @@ impl Decode for FsFrShardedBlobs {
     }
 }
 
+pub fn tensor_expansion(blobs: &Vec<Vec<FsFr>>) -> Vec<Vec<FsFr>> {
+    let n_rows = blobs.len();
+    let n_cols = blobs[0].len();
+    let row_fft = FsFFTSettings::new(n_cols.ilog2() as usize + 1).unwrap();
+    let col_fft = FsFFTSettings::new(n_rows.ilog2() as usize + 1).unwrap();
+
+    // Step 1: Row-wise FFT (4096 => 8192)
+    let mut ext_blobs: Vec<Vec<FsFr>> = blobs
+        .into_iter()
+        .map(|row| {
+            let odds = row_fft.das_fft_extension(&row).unwrap();
+            row.into_iter()
+                .zip(odds.into_iter())
+                .flat_map(|(even, odd)| vec![even.clone(), odd]) // Interleave even and odd elements
+                .collect::<Vec<FsFr>>()
+        })
+        .collect();
+
+    // Step 2: Column-wise FFT (256 => 512)
+
+    // Push empty rows
+    for _ in 0..n_rows {
+        ext_blobs.push(vec![FsFr::zero(); 2 * n_cols])
+    }
+
+    // Temporary column vector
+    let mut column_vector_tmp = vec![FsFr::zero(); n_rows];
+
+    for i_col in 0..2 * n_cols {
+
+        // Collect values in vector
+        for i_row in 0..n_rows {
+            column_vector_tmp[i_row] = ext_blobs[i_row][i_col];
+        }
+        // Expand
+        let exp_col = col_fft.das_fft_extension(&*column_vector_tmp).unwrap();
+        // Iterate over column and write value in each row
+        for i_row in 0..n_rows {
+            ext_blobs[n_rows + i_row][i_col] = exp_col[i_row];
+        }
+    }
+
+    ext_blobs
+}

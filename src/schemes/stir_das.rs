@@ -31,6 +31,7 @@ use stir::ark_std::test_rng;
 
 //noinspection RsUnresolvedPath
 use merkle_tree::sha3 as merkle_tree_impl;
+use crate::schemes::kzg_rust::tensor_expansion;
 
 type F = fields::Field192;
 pub struct STIRProofPack {
@@ -122,12 +123,12 @@ impl STIRDASScheme {
     }
 }
 impl DASScheme<STIRProofPack> for STIRDASScheme {
-    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, _ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, STIRProofPack) {
+    fn prove(&self, data_in: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, _ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, STIRProofPack) {
 
-        //use merkle_tree::poseidon as merkle_tree;
+        let data_extended = tensor_expansion(data_in);
 
         let soundness_type = SoundnessType::Conjecture;
-        let poly = convert_to_dense_polynomial::<F>(blobs);
+        let poly = convert_to_dense_polynomial::<F>(&data_extended);
         let starting_degree = poly.degree() + 1;
         let stopping_degree = starting_degree / (1 << 6);
 
