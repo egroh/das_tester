@@ -3,7 +3,7 @@ use das_tester::das_executor::load_trusted_setup_filename_rust;
 use das_tester::network::{ControlMessage};
 use das_tester::network::{receive_message, send_message, NetworkMessage, VerifierMetrics};
 use das_tester::schemes::eip_4844_var::{compute_challenge, TRUSTED_SETUP_PATH};
-use das_tester::schemes::{DASScheme, FRIDASSCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, STIRDASSCHEME_FACTORY};
+use das_tester::schemes::{DASScheme, FRIDASCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, STIRSCHEME_FACTORY};
 use std::env::set_current_dir;
 use std::process::exit;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -19,7 +19,7 @@ struct Args {
     #[arg(short, long, default_value = "127.0.0.1:8080")]
     address: String,
 
-    #[arg(short, long, default_value = "KZG4844Rust")]
+    #[arg(short, long, default_value = "FRIDAScheme")]
     scheme: String,
 }
 /// Handles a single connection to the verifier.
@@ -105,12 +105,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // This is not particularly fancy, however this is one of the simplest solutions
             // Should this if else be avoided, the easiest course of action is to probably get rid
             // of the generic and downcast in the "verify" function of DASScheme
-            if scheme_name.eq_ignore_ascii_case("STIRDASScheme") {
-                if let Err(e) = handle_connection(stream, ts, STIRDASSCHEME_FACTORY).await {
+            if scheme_name.eq_ignore_ascii_case("STIRScheme") {
+                if let Err(e) = handle_connection(stream, ts, STIRSCHEME_FACTORY).await {
                     eprintln!("Error handling connection: {}", e);
                 }
-            } else if scheme_name.eq_ignore_ascii_case("FRIDASScheme") {
-                if let Err(e) = handle_connection(stream, ts, FRIDASSCHEME_FACTORY).await {
+            } else if scheme_name.eq_ignore_ascii_case("FRIScheme") {
+                if let Err(e) = handle_connection(stream, ts, FRISCHEME_FACTORY).await {
+                    eprintln!("Error handling connection: {}", e);
+                }
+            } else if scheme_name.eq_ignore_ascii_case("FRIDAScheme") {
+                if let Err(e) = handle_connection(stream, ts, FRIDASCHEME_FACTORY).await {
                     eprintln!("Error handling connection: {}", e);
                 }
             } else if scheme_name.eq_ignore_ascii_case("KZG4844ICICLE") {

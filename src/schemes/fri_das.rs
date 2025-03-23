@@ -99,7 +99,7 @@ impl Decode for FRIProofPack {
     }
 }
 
-pub struct FRIDASScheme {
+pub struct FRIScheme {
     security_level: usize,
     protocol_security_level: usize,
     starting_rate: usize,
@@ -108,10 +108,10 @@ pub struct FRIDASScheme {
     fiat_shamir_config: Blake3Config,
 }
 
-impl FRIDASScheme {
+impl FRIScheme {
     pub fn new() -> Self {
         let fri_folding_factor = 8;
-        FRIDASScheme {
+        FRIScheme {
             security_level: 120,
             protocol_security_level: 100,
             starting_rate: 2,
@@ -121,7 +121,7 @@ impl FRIDASScheme {
         }
     }
 }
-impl DASScheme<FRIProofPack> for FRIDASScheme {
+impl DASScheme<FRIProofPack> for FRIScheme {
     fn prove(&self, data_in: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, _ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FRIProofPack) {
 
         let ext_blobs = tensor_expansion(data_in);
@@ -216,7 +216,7 @@ impl DASScheme<FRIProofPack> for FRIDASScheme {
     }
 
     fn name(&self) -> &'static str {
-        "FRIDASScheme"
+        "FRIScheme"
     }
 }
 

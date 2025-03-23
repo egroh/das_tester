@@ -5,7 +5,7 @@ use das_tester::network::ControlMessage::ShutdownVerifier;
 use das_tester::network::NetworkMessage::ControlMessage;
 use das_tester::network::{receive_message, send_message, Metrics, NetworkMessage, ProofPackage, TimeMetrics};
 use das_tester::schemes::eip_4844_var::compute_challenge;
-use das_tester::schemes::{DASScheme, FRIDASSCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, STIRDASSCHEME_FACTORY};
+use das_tester::schemes::{DASScheme, FRIDASCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, STIRSCHEME_FACTORY};
 use kzg::G1;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
@@ -19,7 +19,7 @@ struct Args {
     #[arg(short, long, default_value = "127.0.0.1:8080")]
     address: String,
 
-    #[arg(short, long, default_value = "KZG4844Rust")]
+    #[arg(short, long, default_value = "FRIDAScheme")]
     scheme: String,
 }
 
@@ -109,27 +109,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let data_in_n: &[usize] = &[32, 64, 128];
     let data_in_m: &[usize] = &[4096];
-    let num_runs: usize = 10;
+    let num_runs: usize = 1;
     let scheme_name = args.scheme.clone();
 
     // This is not particularly fancy, however this is one of the simplest solutions
     // Should this if else be avoided, the easiest course of action is to probably
     // get rid of the generic by returning a supertype in the "prove" function
-    if scheme_name.eq_ignore_ascii_case("STIRDASScheme") {
+    if scheme_name.eq_ignore_ascii_case("STIRScheme") {
         generate_2d_benchmark_data(
-            STIRDASSCHEME_FACTORY, num_runs,
+            STIRSCHEME_FACTORY, num_runs,
             data_in_m, data_in_n, network_prove_verify, &stream);
-
-    } else if scheme_name.eq_ignore_ascii_case("FRIDASScheme") {
+    } else if scheme_name.eq_ignore_ascii_case("FRIScheme") {
         generate_2d_benchmark_data(
-            FRIDASSCHEME_FACTORY, num_runs,
+            FRISCHEME_FACTORY, num_runs,
             data_in_m, data_in_n, network_prove_verify, &stream);
-
+    } else if scheme_name.eq_ignore_ascii_case("FRIDAScheme") {
+        generate_2d_benchmark_data(
+            FRIDASCHEME_FACTORY, num_runs,
+            data_in_m, data_in_n, network_prove_verify, &stream);
     } else if scheme_name.eq_ignore_ascii_case("KZG4844ICICLE") {
         generate_2d_benchmark_data(
             KZG4844ICICLE_FACTORY, num_runs,
             data_in_m, data_in_n, network_prove_verify, &stream);
-
     } else if scheme_name.eq_ignore_ascii_case("KZG4844Rust") {
         generate_2d_benchmark_data(
             KZG4844RUST_FACTORY, num_runs,
@@ -137,7 +138,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     } else {
         panic!("Invalid DAS scheme: {}", scheme_name);
     }
-
 
 
     // Shutdown verifier

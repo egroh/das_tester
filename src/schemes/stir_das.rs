@@ -217,7 +217,7 @@ impl DASScheme<STIRProofPack> for STIRDASScheme {
     }
 
     fn name(&self) -> &'static str {
-        "STIRDASScheme"
+        "STIRScheme"
     }
 }
 

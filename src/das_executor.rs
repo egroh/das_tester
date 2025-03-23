@@ -27,7 +27,7 @@ use crate::csv_writer::write_results_to_csv;
 /// # Returns
 ///
 /// A vector of blobs where each blob is a vector of `FsFr`.
-fn generate_blobs(blob_count: usize, elements_per_blob: usize, rng: &mut impl Rng) -> Vec<Vec<FsFr>> {
+pub(crate) fn generate_blobs(blob_count: usize, elements_per_blob: usize, rng: &mut impl Rng) -> Vec<Vec<FsFr>> {
     (0..blob_count)
         .map(|_| {
             let blob_bytes = generate_random_blob_bytes(rng, elements_per_blob);
@@ -166,7 +166,7 @@ where
                         let (metrics, verified) = prove_verify(&*das_scheme, &blobs, &ts, &auxiliary_data);
 
                         println!(
-                            "Blobs: {}, Elements/Blob: {}, Generation Time: {:.6}s, Verification Time: {:.6}s, Total Time: {:.6}s, Verified: {verified}, Total Proof Commit: {}B",
+                            "nRows: {}, mCols: {}, Generation Time: {:.6}s, Verification Time: {:.6}s, Total Time: {:.6}s, Verified: {verified}, Total Proof Commit: {}B",
                             blob_count, elements_per_blob, metrics.time.generation_time, metrics.time.verification_time, metrics.time.total_time, metrics.size.total_size
                         );
                         size_metrics = Some(metrics.size);
@@ -193,7 +193,7 @@ pub fn bench_testing<D: Send + Sync>(
 )
 {
     let repetition_number: usize = 1;
-    let elements_per_blob = [4];
+    let elements_per_blob = [512];
     let number_of_blobs = [4];
 
     let _ = generate_2d_benchmark_data(das_scheme_factory, repetition_number, &elements_per_blob, &number_of_blobs, perform_proving_and_verification, &());
