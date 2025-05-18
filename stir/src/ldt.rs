@@ -35,6 +35,17 @@ where
     }
 }
 
+pub trait WitnessTrait<F, MerkleConfig: Config> {
+    fn folded_evals(&self) -> &Vec<Vec<F>>;
+    fn merkle_tree(&self) -> &MerkleTree<MerkleConfig>;
+}
+
+pub trait CommitmentTrait<MerkleConfig: Config> {
+    fn root(&self) -> &MerkleConfig::InnerDigest;
+
+    fn new(root: MerkleConfig::InnerDigest) -> Self;
+}
+
 pub trait Prover<F, MerkleConfig, FSConfig>
 where
     F: FftField,
@@ -44,10 +55,10 @@ where
 {
     type FullParameter;
 
-    type Commitment;
+    type Commitment: CommitmentTrait<MerkleConfig>;
 
-    type Witness: Clone;
-    type Proof;
+    type Witness: Clone + WitnessTrait<F, MerkleConfig>;
+    type Proof: Clone;
 
     type Opening;
 
@@ -74,7 +85,7 @@ where
 {
     type FullParameter;
 
-    type Commitment;
+    type Commitment: CommitmentTrait<MerkleConfig>;
 
     type Proof: CanonicalSerialize;
 

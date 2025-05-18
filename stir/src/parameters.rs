@@ -4,8 +4,12 @@ use ark_ff::FftField;
 use derivative::Derivative;
 use std::fmt::Display;
 use std::marker::PhantomData;
+use bincode::{Decode, Encode};
+use ark_crypto_primitives::merkle_tree::Config as ArkMerkleConfig;
+use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
+use bincode::error::{DecodeError, EncodeError};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Encode, Decode)]
 pub enum SoundnessType {
     Provable,
     Conjecture,
@@ -108,5 +112,87 @@ where
             "Starting rate: 2^-{}, folding_factor: {}",
             self.starting_rate, self.folding_factor
         )
+    }
+}
+
+impl<F, MerkleConfig, FSConfig> Encode for Parameters<F, MerkleConfig, FSConfig>
+where
+    F: FftField,
+    MerkleConfig: ArkMerkleConfig,
+    FSConfig: CryptographicSponge,
+    FSConfig::Config: Clone + Encode,
+    LeafParam<MerkleConfig>: CanonicalSerialize + CanonicalDeserialize + Clone,
+    TwoToOneParam<MerkleConfig>: CanonicalSerialize + CanonicalDeserialize + Clone,
+    SoundnessType: Encode,
+{
+    fn encode<E: bincode::enc::Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+        self.security_level.encode(encoder)?;
+        self.protocol_security_level.encode(encoder)?;
+        self.starting_degree.encode(encoder)?;
+        self.stopping_degree.encode(encoder)?;
+        self.folding_factor.encode(encoder)?;
+        self.starting_rate.encode(encoder)?;
+        self.soundness_type.encode(encoder)?;
+
+        // Serialize arkworks params to bytes, then encode bytes
+        let mut leaf_params_bytes = Vec::new();
+        self.leaf_hash_params.serialize_compressed(&mut leaf_params_bytes)
+            .map_err(|e| EncodeError::OtherString(format!("Leaf hash params serialization failed: {}", e)))?;
+        leaf_params_bytes.encode(encoder)?;
+
+        let mut tto_params_bytes = Vec::new();
+        self.two_to_one_params.serialize_compressed(&mut tto_params_bytes)
+            .map_err(|e| EncodeError::OtherString(format!("Two-to-one hash params serialization failed: {}", e)))?;
+        tto_params_bytes.encode(encoder)?;
+
+        self.fiat_shamir_config.encode(encoder)?;
+        // _field is PhantomData, no need to encode
+        Ok(())
+    }
+}
+
+// Implement Decode for your StirParameters struct
+impl<F, MerkleConfig, FSConfig, Context> Decode<Context> for Parameters<F, MerkleConfig, FSConfig>
+where
+    F: FftField,
+    MerkleConfig: ArkMerkleConfig,
+    FSConfig: CryptographicSponge,
+    FSConfig::Config: Clone + Decode<Context>,
+    LeafParam<MerkleConfig>: CanonicalSerialize + CanonicalDeserialize + Clone,
+    TwoToOneParam<MerkleConfig>: CanonicalSerialize + CanonicalDeserialize + Clone,
+    SoundnessType: Decode<Context>,
+{
+    fn decode<D: bincode::de::Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        let security_level = usize::decode(decoder)?;
+        let protocol_security_level = usize::decode(decoder)?;
+        let starting_degree = usize::decode(decoder)?;
+        let stopping_degree = usize::decode(decoder)?;
+        let folding_factor = usize::decode(decoder)?;
+        let starting_rate = usize::decode(decoder)?;
+        let soundness_type = SoundnessType::decode(decoder)?;
+
+        let leaf_params_bytes: Vec<u8> = Decode::decode(decoder)?;
+        let leaf_hash_params = LeafParam::<MerkleConfig>::deserialize_compressed(&leaf_params_bytes[..])
+            .map_err(|e| DecodeError::OtherString(format!("Leaf hash params deserialization failed: {}", e)))?;
+
+        let tto_params_bytes: Vec<u8> = Decode::decode(decoder)?;
+        let two_to_one_params = TwoToOneParam::<MerkleConfig>::deserialize_compressed(&tto_params_bytes[..])
+            .map_err(|e| DecodeError::OtherString(format!("Two-to-one hash params deserialization failed: {}", e)))?;
+
+        let fiat_shamir_config = FSConfig::Config::decode(decoder)?;
+
+        Ok(Self {
+            security_level,
+            protocol_security_level,
+            starting_degree,
+            stopping_degree,
+            folding_factor,
+            starting_rate,
+            soundness_type,
+            leaf_hash_params,
+            two_to_one_params,
+            fiat_shamir_config,
+            _field: std::marker::PhantomData,
+        })
     }
 }

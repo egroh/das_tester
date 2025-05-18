@@ -1,7 +1,8 @@
 use ark_crypto_primitives::sponge::{Absorb, CryptographicSponge};
+use bincode::{Decode, Encode};
 use blake3::Hasher;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, Encode, Decode)]
 pub struct Blake3Config;
 
 pub fn default_fs_config() -> Blake3Config {

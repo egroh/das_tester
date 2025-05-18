@@ -2,6 +2,7 @@ use ark_crypto_primitives::merkle_tree::{Config, MerkleTree, MultiPath, Path};
 use ark_ff::FftField;
 use ark_poly::univariate::DensePolynomial;
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
+use crate::ldt::CommitmentTrait;
 
 #[derive(Debug, Clone, CanonicalSerialize, CanonicalDeserialize)]
 pub struct Commitment<MerkleConfig>
@@ -9,6 +10,16 @@ where
     MerkleConfig: Config,
 {
     pub(crate) root: MerkleConfig::InnerDigest,
+}
+
+impl<MerkleConfig: Config> CommitmentTrait<MerkleConfig> for Commitment<MerkleConfig> {
+    fn root(&self) -> &MerkleConfig::InnerDigest {
+        &self.root
+    }
+
+    fn new(root: MerkleConfig::InnerDigest) -> Self {
+        Commitment { root }
+    }
 }
 
 #[derive(Debug, Clone, CanonicalSerialize, CanonicalDeserialize)]

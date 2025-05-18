@@ -10,7 +10,8 @@ default-run = "main"
 ark-std = "0.5"
 ark-ff = { version = "0.5", features = ["asm"] }
 ark-serialize = "0.5"
-ark-crypto-primitives = { version = "0.5", features = ["merkle_tree"] }
+# ark-crypto-primitives = { version = "0.5", features = ["merkle_tree"]}
+ark-crypto-primitives = { features = ["merkle_tree"], path = "./ark-crypto-primitives/crypto-primitives" }
 ark-poly = "0.5"
 ark-test-curves = { version = "0.5", features = [ "bls12_381_curve" ] }
 derivative = { version = "2", features = [ "use_core" ] }
@@ -25,6 +26,7 @@ serde_json = "1.0"
 lazy_static = "1.4"
 poseidon-paramgen = {path = "poseidon-paramgen"}
 itertools = "0.14.0"
+bincode = "2.0.1"
 
 [profile.release]
 debug = true
@@ -36,7 +38,8 @@ parallel = ["rayon", "ark-ff/parallel", "ark-crypto-primitives/parallel"]
 
 [patch.crates-io]
 ark-std = { git = "https://github.com/arkworks-rs/std" }
-ark-crypto-primitives = { git = "https://github.com/arkworks-rs/crypto-primitives" }
+#ark-crypto-primitives = { git = "https://github.com/arkworks-rs/crypto-primitives" }
+#ark-crypto-primitives = { path = "./ark-crypto-primitives/crypto-primitives" }
 ark-test-curves = {  git = "https://github.com/arkworks-rs/algebra" }
 ark-ff = { git = "https://github.com/arkworks-rs/algebra" }
 ark-poly = { git = "https://github.com/arkworks-rs/algebra" }

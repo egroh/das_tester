@@ -14,16 +14,25 @@ use crate::{
 };
 
 use crate::{domain::Domain, parameters::Parameters};
+use crate::ldt::WitnessTrait;
 
 #[derive(Derivative)]
 #[derivative(Clone(bound = "F: Clone"))]
 pub struct Witness<F: FftField, MerkleConfig: Config> {
-    pub(crate) domain: Domain<F>,
-    pub(crate) polynomial: DensePolynomial<F>,
+    pub domain: Domain<F>,
+    pub polynomial: DensePolynomial<F>,
     pub merkle_tree: MerkleTree<MerkleConfig>,
     pub folded_evals: Vec<Vec<F>>,
 }
 
+impl<F: FftField, MerkleConfig: Config> WitnessTrait<F, MerkleConfig> for Witness<F, MerkleConfig> {
+    fn folded_evals(&self) -> &Vec<Vec<F>> {
+        &self.folded_evals
+    }
+    fn merkle_tree(&self) -> &MerkleTree<MerkleConfig> {
+        &self.merkle_tree
+    }
+}
 pub struct FriProver<F, MerkleConfig, FSConfig>
 where
     F: FftField,
@@ -34,7 +43,7 @@ where
     pub(crate) parameters: FullParameters<F, MerkleConfig, FSConfig>,
 }
 
-impl<F, MerkleConfig, FSConfig> Prover<F, MerkleConfig, FSConfig>
+impl<F, MerkleConfig: Clone, FSConfig> Prover<F, MerkleConfig, FSConfig>
     for FriProver<F, MerkleConfig, FSConfig>
 where
     F: FftField + PrimeField + Absorb,

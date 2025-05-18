@@ -30,7 +30,7 @@ impl<F, MerkleConfig, FSConfig> Stir<F, MerkleConfig, FSConfig> {
     }
 }
 
-impl<F, MerkleConfig, FSConfig> LowDegreeTest<F, MerkleConfig, FSConfig>
+impl<F, MerkleConfig: Clone, FSConfig> LowDegreeTest<F, MerkleConfig, FSConfig>
     for Stir<F, MerkleConfig, FSConfig>
 where
     F: FftField + PrimeField + Absorb,

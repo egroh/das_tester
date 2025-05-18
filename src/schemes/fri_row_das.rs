@@ -15,22 +15,21 @@ use stir::parameters::{Parameters as StirParameters, SoundnessType};
 use crate::das_executor::DataFraction;
 use crate::network::SizeMetrics;
 use rust_kzg_blst::types::{fr::FsFr, g1::FsG1, kzg_settings::FsKZGSettings};
-use crate::schemes::fri_das::{calculate_single_global_pack_das_sizes, core_fri_verify, fri_dual_prove, CalculatedGlobalPackSizes, FRIGeneralProofPack};
+use crate::schemes::fri_das::{calculate_single_global_pack_das_sizes, core_fri_verify, fri_core_prove, CalculatedGlobalPackSizes, FRIGeneralProofPack, FRIProofPack, FriProverS, FriVerifierS};
 use crate::schemes::fri_das::{convert_fr_to_field, F};
 use crate::schemes::DASScheme;
-
 
 // --- FRIRowScheme Structs ---
 
 /// Aggregated proof pack for the `FRIRowScheme`.
 #[derive(Clone)]
 pub struct FRIAggregatedProofPack {
-    pub row_proofs: Vec<FRIGeneralProofPack>,
+    pub row_proofs: Vec<FRIProofPack>,
 }
 // Manually implement Decode for FRIDAggregatedProofPack
 impl<Context> Decode<Context> for FRIAggregatedProofPack {
     fn decode<D: bincode::de::Decoder>(decoder: &mut D) -> Result<Self, DecodeError> {
-        let row_proofs: Vec<FRIGeneralProofPack> = Decode::decode(decoder)?;
+        let row_proofs: Vec<FRIProofPack> = Decode::decode(decoder)?;
 
         Ok(Self {
             row_proofs,
@@ -120,7 +119,7 @@ impl DASScheme<FRIAggregatedProofPack> for FRIRowScheme {
         for row_fsfr in input_data.iter() {
             let row_poly = convert_vec_to_polynomial_1d(row_fsfr);
 
-            let (full_data_package, fractional_data_package) = fri_dual_prove(&row_poly, &stir_fri_params, data_fraction);
+            let (full_data_package, fractional_data_package) = fri_core_prove::<FriProverS>(&row_poly, &stir_fri_params, data_fraction);
 
             all_row_proofs_full.push(full_data_package);
             all_row_proofs_fractional.push(fractional_data_package);
@@ -147,7 +146,7 @@ impl DASScheme<FRIAggregatedProofPack> for FRIRowScheme {
     ) -> bool {
 
         for row_proof_pack in &pack.row_proofs {
-            if !core_fri_verify(row_proof_pack) {
+            if !core_fri_verify::<FriVerifierS>(row_proof_pack) {
                 eprintln!("Verification failed for one of the rows.");
                 return false;
             }
