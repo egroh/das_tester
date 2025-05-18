@@ -815,3 +815,447 @@ where
         vec![prev_path[0..prefix_len].to_vec(), suffix.clone()].concat()
     }
 }
+
+// ========================================================================= //
+// Merkle Tree Range Proofs (Batch Proofs)                                   //
+// ========================================================================= //
+
+/// # Merkle Tree Range Proofs
+///
+/// A Merkle range proof, often called a batch proof or multiproof, allows for
+/// the efficient verification of a contiguous range of leaves within a Merkle tree.
+/// Instead of providing individual Merkle proofs for each leaf in the range,
+/// a single, more compact `RangeProof` is generated.
+///
+/// ## High-Level Idea
+///
+/// The core idea is to provide:
+/// 1.  All the leaves within the specified range `[start, end]`.
+/// 2.  A minimal set of sibling hashes from *outside* this range that are
+///     necessary to reconstruct the path to the Merkle root.
+///
+/// The proof generation process involves:
+/// -   Iterating upwards from the leaf level.
+/// -   At each level, if the current "span" of nodes derived from the initial
+///     range has "exposed" left or right edges (i.e., a node at the edge of
+///     the span is a right child without its left partner in the span, or a
+///     left child without its right partner in the span), the hash of that
+///     missing partner (a "boundary sibling") is included in the proof.
+/// -   This continues until the span of nodes coalesces under a single common
+///     ancestor (the Lowest Common Ancestor, or LCA, of the original range).
+/// -   From this LCA upwards, the proof includes the siblings of the nodes
+///     that form the direct path from the LCA to the tree root (similar to a
+///     standard Merkle path).
+///
+/// The verification process involves:
+/// -   Taking the leaves within the proven range.
+/// -   Hashing them pairwise, level by level.
+/// -   When a hash operation requires a partner node that is not derivable from
+///     the initial range, the verifier takes the corresponding sibling hash
+///     from the proof. The `sibling_is_left` flags guide the verifier on
+///     whether to place the proof sibling to the left or right in the hash input.
+/// -   This process continues until a single root hash is computed, which is
+///     then compared against the expected Merkle root of the entire tree.
+///
+/// This method is significantly more efficient than sending multiple individual
+/// proofs, especially for large ranges, as common internal nodes in the paths
+/// are effectively shared and not re-proven or re-transmitted.
+
+/// Represents a Merkle proof for a contiguous range of leaves `[start, end]`.
+///
+/// This structure contains the necessary information for a verifier to
+/// confirm that the given leaves in the range `[start, end]` are indeed part of
+/// a Merkle tree with a specific root, using a minimal set of additional
+/// sibling hashes.
+#[derive(Clone, CanonicalSerialize, CanonicalDeserialize, Debug)]
+#[cfg_attr(feature = "bincode", derive(Encode, Decode))]
+pub struct RangeProof<P: Config> {
+    /// The inclusive start index of the leaf range in the original Merkle tree.
+    pub start: usize,
+    /// The inclusive end index of the leaf range in the original Merkle tree.
+    pub end: usize,
+    /// A list of sibling hashes required to reconstruct the Merkle root.
+    /// These are always `InnerDigest`s. If a required sibling is a leaf,
+    /// its `LeafDigest` is converted to an `InnerDigest` by the prover.
+    /// The order is crucial: they are ordered as a verifier would encounter
+    /// them when climbing the tree from the leaves, level by level, processing
+    /// boundary siblings first, then LCA path siblings.
+    pub sibling_hashes: Vec<P::InnerDigest>,
+    /// For each hash in `sibling_hashes`, this flag indicates if that sibling
+    /// was a *left* child relative to the node or subtree being computed by the
+    /// verifier.
+    /// - `true`: The sibling hash corresponds to a left child.
+    /// - `false`: The sibling hash corresponds to a right child.
+    pub sibling_is_left: Vec<bool>,
+    /// The height of the original Merkle tree from which this proof was generated.
+    /// (A tree with 1 leaf has height 1; 2 leaves height 2; 2^k leaves height k+1).
+    pub tree_height: usize,
+}
+
+impl<P: Config> MerkleTree<P> {
+    /// Generates a range proof for the leaves in the inclusive range
+    /// `[start_leaf_idx, end_leaf_idx]`.
+    ///
+    /// The proof allows a verifier, given the leaves in this range, to
+    /// reconstruct the Merkle root and verify their inclusion.
+    ///
+    /// # Arguments
+    /// * `start_leaf_idx`: The 0-indexed start of the leaf range (inclusive).
+    /// * `end_leaf_idx`: The 0-indexed end of the leaf range (inclusive).
+    ///
+    /// # Errors
+    /// Returns an error if the range is invalid (e.g., out of bounds, start > end).
+    ///
+    /// # Panics
+    /// This function might panic if internal array indexing fails due to
+    /// inconsistent tree structure, though this should be caught by range checks.
+    pub fn generate_range_proof(
+        &self,
+        start_leaf_idx: usize,
+        end_leaf_idx: usize,
+    ) -> Result<RangeProof<P>, Error>
+    where
+    // Required for converting LeafDigest to InnerDigest for leaf siblings
+        Vec<P::InnerDigest>: FromIterator<
+            <<P as Config>::LeafInnerDigestConverter as DigestConverter<
+                <P as Config>::LeafDigest,
+                <<P as Config>::TwoToOneHash as TwoToOneCRHScheme>::Input,
+            >>::TargetType,
+        >,
+        <<P as Config>::LeafInnerDigestConverter as DigestConverter<
+            <P as Config>::LeafDigest,
+            <<P as Config>::TwoToOneHash as TwoToOneCRHScheme>::Input,
+        >>::TargetType: Clone, // Required by the `collect` operation
+    {
+        let tree_h = self.height(); // Height of the tree (e.g., 1 for 1 leaf, 2 for 2 leaves)
+        if start_leaf_idx > end_leaf_idx || end_leaf_idx >= self.leaf_nodes.len() {
+            return Err(Error::InvalidParameters(format!(
+                "Range proof generation: Range [{},{}] is out of bounds or invalid for a tree with {} leaves.",
+                start_leaf_idx,
+                end_leaf_idx,
+                self.leaf_nodes.len()
+            )));
+        }
+
+        let mut proof_sibling_hashes: Vec<P::InnerDigest> = Vec::new();
+        let mut proof_sibling_is_left: Vec<bool> = Vec::new();
+
+        if start_leaf_idx == end_leaf_idx {
+            // Case 1: Range covers a single leaf.
+            // Generate a standard Merkle path and adapt it.
+            let single_path = self.generate_proof(start_leaf_idx)?;
+
+            // Add the leaf's direct sibling (converted to InnerDigest)
+            let leaf_sibling_digest = single_path.leaf_sibling_hash;
+            let inner_digest_of_leaf_sibling_tt =
+                P::LeafInnerDigestConverter::convert(leaf_sibling_digest)?;
+            let collected_sibling: Vec<P::InnerDigest> =
+                ark_std::iter::once(inner_digest_of_leaf_sibling_tt).collect();
+
+            if collected_sibling.is_empty() {
+                // Should not happen if conversion is successful and returns one item
+                return Err(Error::InternalError(
+                    "Failed to convert leaf sibling for single leaf range proof".into(),
+                ));
+            }
+            proof_sibling_hashes.push(collected_sibling[0].clone());
+            // If start_leaf_idx is odd, it's a right child, so its sibling is left.
+            let is_leaf_sibling_left = (start_leaf_idx & 1) != 0;
+            proof_sibling_is_left.push(is_leaf_sibling_left);
+
+            // Add inner node siblings from the authentication path (bottom-up)
+            let mut current_node_parent_idx_in_level = start_leaf_idx >> 1;
+            // single_path.auth_path is ordered from root's child down to leaf's parent's sibling.
+            // We need to add them in reverse order (bottom-up for verifier).
+            for inner_sibling_hash in single_path.auth_path.iter().rev() {
+                proof_sibling_hashes.push(inner_sibling_hash.clone());
+                let is_inner_sibling_left = (current_node_parent_idx_in_level & 1) != 0;
+                proof_sibling_is_left.push(is_inner_sibling_left);
+                current_node_parent_idx_in_level >>= 1;
+            }
+        } else {
+            // Case 2: Range covers multiple leaves.
+            let mut current_span_min_idx = start_leaf_idx;
+            let mut current_span_max_idx = end_leaf_idx;
+
+            // Iterate for each level of *inputs* to the hashing process.
+            // input_level_num = 0 means inputs are leaves.
+            // The loop goes up to tree_h - 1 levels of hashing.
+            // The highest input_level_num processed will be tree_h - 2,
+            // whose outputs are at level tree_h - 1 (the root level).
+            for input_level_num in 0..(tree_h - 1) {
+                let parent_of_min_idx = current_span_min_idx >> 1;
+                let parent_of_max_idx = current_span_max_idx >> 1;
+
+                if parent_of_min_idx == parent_of_max_idx {
+                    // The span has coalesced under a common ancestor (LCA).
+                    // Now, collect siblings along the path from this LCA's parent up to the root.
+                    let lca_parent_level_idx = input_level_num; // Level of the LCA's parent (0-indexed from leaf-parent level)
+                    let mut current_path_node_idx_in_its_level = parent_of_min_idx; // Index of LCA in its level
+
+                    // Iterate from the LCA's level up to the level *before* the root.
+                    // path_level: 0-indexed from the level of parents-of-leaves.
+                    // tree_h - 2 is the path_level for children of the root.
+                    for path_level in lca_parent_level_idx..(tree_h - 2) {
+                        let sibling_idx_in_level = current_path_node_idx_in_its_level ^ 1;
+
+                        // Depth in non_leaf_nodes array (root is depth 0)
+                        // A node at path_level 'k' (0-indexed from M-level/parents-of-leaves)
+                        // is at depth 'tree_h - 2 - k' in the non_leaf_nodes array.
+                        let depth_of_this_level_in_non_leaf_array = (tree_h - 2) - path_level;
+                        let level_offset_in_non_leaf = (1 << depth_of_this_level_in_non_leaf_array) - 1;
+                        let sibling_abs_idx = level_offset_in_non_leaf + sibling_idx_in_level;
+
+                        if sibling_abs_idx >= self.non_leaf_nodes.len() {
+                            return Err(Error::InternalError(
+                                format!("Calculated sibling_abs_idx {} out of bounds for non_leaf_nodes (len {}) at path_level {}. LCA path logic error.",
+                                        sibling_abs_idx, self.non_leaf_nodes.len(), path_level)
+                            ));
+                        }
+
+                        let sibling_hash = self.non_leaf_nodes[sibling_abs_idx].clone();
+                        // is_sibling_left is true if the sibling is to the left of the node on path.
+                        // If current_path_node_idx_in_its_level is odd (right child), its sibling is left.
+                        let is_sibling_left = (current_path_node_idx_in_its_level & 1) != 0;
+                        proof_sibling_hashes.push(sibling_hash);
+                        proof_sibling_is_left.push(is_sibling_left);
+                        current_path_node_idx_in_its_level >>= 1; // Move to parent for the next higher level
+                    }
+                    break; // All necessary siblings for the coalesced path collected
+                }
+
+                // Collect boundary siblings if the span has not yet coalesced.
+                let num_nodes_at_input_level = self.leaf_nodes.len() >> input_level_num;
+
+                // Left boundary: if min_idx is a right child, its left sibling is needed.
+                if (current_span_min_idx & 1) != 0 {
+                    let sibling_idx = current_span_min_idx - 1; // Sibling is to the left
+                    let sib_hash = if input_level_num == 0 { // Sibling is a leaf
+                        let tt = P::LeafInnerDigestConverter::convert(self.leaf_nodes[sibling_idx].clone())?;
+                        ark_std::iter::once(tt).collect::<Vec<P::InnerDigest>>().pop()
+                            .ok_or_else(|| Error::InternalError("Conversion of left boundary leaf sibling failed".into()))?
+                    } else { // Sibling is an inner node
+                        let depth = (tree_h - 1) - input_level_num; // Depth of nodes at current_span_min_idx
+                        let offset = (1 << depth) - 1; // Offset to the start of this level in non_leaf_nodes
+                        self.non_leaf_nodes[offset + sibling_idx].clone()
+                    };
+                    proof_sibling_hashes.push(sib_hash);
+                    proof_sibling_is_left.push(true); // Sibling is to the left of the path
+                }
+
+                // Right boundary: if max_idx is a left child, its right sibling is needed.
+                if (current_span_max_idx & 1) == 0 {
+                    let sibling_idx = current_span_max_idx + 1; // Sibling is to the right
+                    if sibling_idx < num_nodes_at_input_level { // Ensure sibling is within level bounds
+                        let sib_hash = if input_level_num == 0 { // Sibling is a leaf
+                            let tt = P::LeafInnerDigestConverter::convert(self.leaf_nodes[sibling_idx].clone())?;
+                            ark_std::iter::once(tt).collect::<Vec<P::InnerDigest>>().pop()
+                                .ok_or_else(|| Error::InternalError("Conversion of right boundary leaf sibling failed".into()))?
+                        } else { // Sibling is an inner node
+                            let depth = (tree_h - 1) - input_level_num;
+                            let offset = (1 << depth) - 1;
+                            self.non_leaf_nodes[offset + sibling_idx].clone()
+                        };
+                        proof_sibling_hashes.push(sib_hash);
+                        proof_sibling_is_left.push(false); // Sibling is to the right of the path
+                    }
+                }
+                // Move to the parent level for the next iteration.
+                current_span_min_idx >>= 1;
+                current_span_max_idx >>= 1;
+            }
+        }
+
+        Ok(RangeProof {
+            start: start_leaf_idx,
+            end: end_leaf_idx,
+            sibling_hashes: proof_sibling_hashes,
+            sibling_is_left: proof_sibling_is_left,
+            tree_height: tree_h,
+        })
+    }
+}
+
+
+impl<P: Config> RangeProof<P>
+where
+    P::Leaf: Sized + Debug, // Sized for &[P::Leaf], Debug for potential error messages
+// Trait bounds for converting LeafDigest to InnerDigest during verification
+    Vec<P::InnerDigest>: FromIterator<
+        <<P as Config>::LeafInnerDigestConverter as DigestConverter<
+            <P as Config>::LeafDigest,
+            <<P as Config>::TwoToOneHash as TwoToOneCRHScheme>::Input,
+        >>::TargetType,
+    >,
+    <<P as Config>::LeafInnerDigestConverter as DigestConverter<
+        <P as Config>::LeafDigest,
+        <<P as Config>::TwoToOneHash as TwoToOneCRHScheme>::Input,
+    >>::TargetType: Clone + Debug, // Clone for collect, Debug for potential errors
+    P::InnerDigest: Debug, // For error messages if root mismatch
+    P::LeafDigest: Debug,  // For error messages during leaf processing
+    LeafParam<P>: Clone,   // CRH parameters
+    TwoToOneParam<P>: Clone, // TwoToOneCRH parameters
+{
+    /// Verifies a range proof against a set of leaves purported to be in the
+    /// specified range `[self.start, self.end]` and an expected Merkle root.
+    ///
+    /// # Arguments
+    /// * `leaf_hash_params`: Parameters for the leaf hashing scheme.
+    /// * `two_to_one_params`: Parameters for the inner node hashing scheme.
+    /// * `expected_root_digest`: The expected Merkle root of the entire tree.
+    /// * `leaves_in_range`: A slice containing only the leaves that fall within
+    ///   the proof's range `[self.start, self.end]`. The order must match the
+    ///   original tree's leaf order for this range.
+    ///
+    /// # Returns
+    /// `Ok(true)` if the proof is valid for the given leaves and root.
+    /// `Ok(false)` if the proof is invalid.
+    /// `Err(Error)` if an issue occurs during verification (e.g., parameter
+    /// mismatch, internal error).
+    pub fn verify(
+        &self,
+        leaf_hash_params: &LeafParam<P>,
+        two_to_one_params: &TwoToOneParam<P>,
+        expected_root_digest: &P::InnerDigest,
+        leaves_in_range: &[P::Leaf],
+    ) -> Result<bool, Error> {
+        // Validate that the number of provided leaves matches the proof's range.
+        let expected_num_leaves_in_range = if self.start <= self.end {
+            self.end - self.start + 1
+        } else if self.start == 0 && self.end == 0 && leaves_in_range.is_empty() {
+            // Handles a potential edge case for a proof over an empty range [0,0] if tree was empty.
+            // Or if start=0, end=0 means one leaf, but leaves_in_range is empty.
+            // This path is generally for an empty or single-leaf tree proof where leaves_in_range might be empty.
+            0
+        } else {
+            return Err(Error::InvalidParameters(format!(
+                "RangeProof verification: Proof range start {} > end {} is invalid.", self.start, self.end
+            )));
+        };
+
+        if leaves_in_range.len() != expected_num_leaves_in_range {
+            return Err(Error::InvalidParameters(format!(
+                "RangeProof verification: Mismatch in number of leaves. Proof claims range [{},{}] ({} leaves), but {} leaves were provided.",
+                self.start, self.end, expected_num_leaves_in_range, leaves_in_range.len()
+            )));
+        }
+
+        if self.sibling_hashes.len() != self.sibling_is_left.len() {
+            return Err(Error::InvalidParameters(
+                "RangeProof verification: Mismatch in proof structure (sibling_hashes vs sibling_is_left lengths).".into()
+            ));
+        }
+
+        // Initialize current_nodes_info with (original_leaf_index, InnerDigest of leaf).
+        // These are the base nodes derived from the leaves_in_range.
+        let mut current_nodes_info: Vec<(usize, P::InnerDigest)> = Vec::with_capacity(leaves_in_range.len());
+        if self.start <= self.end { // Ensure there's a valid range to process
+            for (i, leaf_data) in leaves_in_range.iter().enumerate() {
+                let original_leaf_idx = self.start + i; // Global index in the original tree
+                let leaf_digest = P::LeafHash::evaluate(leaf_hash_params, leaf_data)?;
+                let inner_digest_tt = P::LeafInnerDigestConverter::convert(leaf_digest)?;
+                let collected_inner_digest: Vec<P::InnerDigest> = ark_std::iter::once(inner_digest_tt).collect();
+
+                current_nodes_info.push((original_leaf_idx, collected_inner_digest.get(0).cloned()
+                    .ok_or_else(|| Error::InternalError("Leaf digest conversion yielded no result.".into()))?));
+            }
+        }
+
+        let mut sibling_proof_idx = 0;
+        let tree_h = self.tree_height; // Use height from the proof
+
+        // Iterate for each level of hashing.
+        // level_of_inputs = 0 means inputs are leaves (or their InnerDigest equivalents).
+        // The loop runs tree_h - 1 times, corresponding to the number of hashing levels.
+        for level_of_inputs in 0..(tree_h - 1) {
+            if current_nodes_info.is_empty() && sibling_proof_idx == self.sibling_hashes.len() {
+                // This can happen if the original range was empty and the tree itself was empty or had a default root.
+                // Or if the proof is for a single node that is the root.
+                if tree_h == 0 || (tree_h == 1 && current_nodes_info.is_empty()) {
+                    return Ok(P::InnerDigest::default() == *expected_root_digest);
+                }
+                // If not an empty/single-node tree, but current_nodes is empty and all siblings used,
+                // it implies the root should have been formed by the last sibling processing step.
+                // This state should ideally be caught by the check after the loop.
+                // If we are here, it means we expected more levels of hashing.
+                return Ok(false); // Not enough levels processed to form the root.
+            }
+
+            let mut next_level_nodes_info: Vec<(usize, P::InnerDigest)> = Vec::new();
+            let mut list_iter_idx = 0; // Iterator for current_nodes_info
+
+            while list_iter_idx < current_nodes_info.len() {
+                let (current_orig_idx, current_hash) = current_nodes_info[list_iter_idx].clone();
+                // current_idx_in_level is the index of this node *within its current processing level*
+                // in the context of the original tree.
+                let current_idx_in_level = current_orig_idx >> level_of_inputs;
+
+                let left_node_hash: P::InnerDigest;
+                let right_node_hash: P::InnerDigest;
+                // parent_representative_orig_idx tracks the original global index of the
+                // leftmost leaf that falls under the subtree of the parent node being computed.
+                let parent_representative_orig_idx: usize;
+
+                if (current_idx_in_level & 1) == 0 { // Current node from list is a Left child
+                    left_node_hash = current_hash;
+                    parent_representative_orig_idx = current_orig_idx;
+                    list_iter_idx += 1;
+
+                    // Try to find Right partner for this Left child.
+                    if list_iter_idx < current_nodes_info.len() && (current_nodes_info[list_iter_idx].0 >> level_of_inputs) == current_idx_in_level + 1 {
+                        // Right partner is the next node in current_nodes_info.
+                        right_node_hash = current_nodes_info[list_iter_idx].1.clone();
+                        list_iter_idx += 1;
+                    } else { // Right partner must come from the proof.
+                        if sibling_proof_idx >= self.sibling_hashes.len() {
+                            return Ok(false); // Proof ended prematurely.
+                        }
+                        if self.sibling_is_left[sibling_proof_idx] {
+                            return Ok(false); // Proof structure error: expected right sibling, got left.
+                        }
+                        right_node_hash = self.sibling_hashes[sibling_proof_idx].clone();
+                        sibling_proof_idx += 1;
+                    }
+                } else { // Current node from list is a Right child
+                    right_node_hash = current_hash;
+                    list_iter_idx += 1;
+
+                    // Left partner must come from the proof.
+                    if sibling_proof_idx >= self.sibling_hashes.len() {
+                        return Ok(false); // Proof ended prematurely.
+                    }
+                    if !self.sibling_is_left[sibling_proof_idx] {
+                        return Ok(false); // Proof structure error: expected left sibling, got right.
+                    }
+                    left_node_hash = self.sibling_hashes[sibling_proof_idx].clone();
+                    // The parent's representative index is determined by the left child.
+                    // This left child (from proof) would cover original indices starting from
+                    // (current_idx_in_level - 1) shifted back to the leaf level.
+                    parent_representative_orig_idx = (current_idx_in_level - 1) << level_of_inputs;
+                    sibling_proof_idx += 1;
+                }
+                let parent_hash = P::TwoToOneHash::compress(two_to_one_params, &left_node_hash, &right_node_hash)?;
+                next_level_nodes_info.push((parent_representative_orig_idx, parent_hash));
+            }
+            current_nodes_info = next_level_nodes_info;
+
+            // Optimization: If root is formed and all siblings consumed, can return early.
+            if current_nodes_info.len() == 1 && sibling_proof_idx == self.sibling_hashes.len() {
+                // Check if this level's output is indeed the root level.
+                // level_of_inputs is 0-indexed. After tree_h-1 hashing steps, we get the root.
+                // So, if level_of_inputs == tree_h - 2, the next_level_nodes_info contains the root.
+                if level_of_inputs == tree_h - 2 {
+                    return Ok(&current_nodes_info[0].1 == expected_root_digest);
+                }
+            }
+        }
+
+        // After all levels, check the final state.
+        // We should have exactly one node left (the computed root) and all proof siblings should have been consumed.
+        if current_nodes_info.len() == 1 && sibling_proof_idx == self.sibling_hashes.len() {
+            Ok(&current_nodes_info[0].1 == expected_root_digest)
+        } else {
+            Ok(false) // Proof verification failed (e.g., wrong number of nodes, or siblings left over/not enough)
+        }
+    }
+}

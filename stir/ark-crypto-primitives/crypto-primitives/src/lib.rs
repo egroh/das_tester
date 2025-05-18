@@ -49,6 +49,8 @@ pub enum Error {
     NotPrimeOrder,
     GenericError(Box<dyn ark_std::error::Error + Send>),
     SerializationError(ark_serialize::SerializationError),
+    InvalidParameters(String),
+    InternalError(String),
 }
 
 impl ark_std::fmt::Display for Error {
@@ -58,6 +60,8 @@ impl ark_std::fmt::Display for Error {
             Self::NotPrimeOrder => write!(f, "element is not prime order"),
             Self::GenericError(e) => write!(f, "{e}"),
             Self::SerializationError(e) => write!(f, "{e}"),
+            Self::InvalidParameters(msg) => write!(f, "{}", msg),
+            Self::InternalError(msg) => write!(f, "{}", msg),
         }
     }
 }
