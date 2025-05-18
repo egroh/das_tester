@@ -1,7 +1,8 @@
-use std::borrow::Borrow;
-
 use bincode::{error::{DecodeError, EncodeError}, Decode, Encode};
 use kzg::Fr;
+use std::borrow::Borrow;
+use std::iter::Sum;
+use std::ops::Add;
 use stir::ark_crypto_primitives::{
     crh::{CRHScheme, TwoToOneCRHScheme},
     merkle_tree::Config as ArkMerkleConfig,
@@ -29,17 +30,15 @@ use stir::ldt::{Prover as StirProverTrait, Verifier as StirVerifierTrait};
 use stir::parameters::{Parameters as StirParameters, SoundnessType};
 
 use crate::das_executor::DataFraction;
-// Project-specific imports
 use crate::network::SizeMetrics;
 use crate::schemes::DASScheme;
 use rust_kzg_blst::types::{fr::FsFr, g1::FsG1, kzg_settings::FsKZGSettings};
 use stir::ark_crypto_primitives::merkle_tree::RangeProof;
 
-
 // Type Aliases
-type F = fields::Field256;
-type CurrentMerkleConfig = StirSha3MerkleParams<F>;
-type CurrentSponge = StirSponge;
+pub type F = fields::Field256;
+pub type CurrentMerkleConfig = StirSha3MerkleParams<F>;
+pub type CurrentSponge = StirSponge;
 
 // --- FRIGeneralProofPack Definition ---
 /// Represents the data package for FRI, usable for both full and fractional proofs.
@@ -239,7 +238,7 @@ fn convert_vec_to_polynomial_global(input_data: &Vec<Vec<FsFr>>) -> DensePolynom
 }
 
 /// Core FRI proving logic for a single polynomial.
-fn core_fri_prove(
+pub fn core_fri_prove(
     poly: &DensePolynomial<F>,
     stir_fri_params: &StirParameters<F, CurrentMerkleConfig, CurrentSponge>,
 ) -> (FriStirCommitment<CurrentMerkleConfig>, FriStirWitness<F, CurrentMerkleConfig>, FriStirProof<F, CurrentMerkleConfig>) {
@@ -248,9 +247,63 @@ fn core_fri_prove(
     let proof = prover.prove(witness.clone());
     (commitment, witness, proof)
 }
+pub fn fri_dual_prove(poly: &DensePolynomial<F>, stir_fri_params: &StirParameters<F, CurrentMerkleConfig, CurrentSponge>, data_fraction: &DataFraction) -> (FRIGeneralProofPack, FRIGeneralProofPack) {
+    let (commitment, witness, proof) = core_fri_prove(&poly, &stir_fri_params);
+
+    let total_merkle_leaves_full = witness.folded_evals.len();
+    let all_leaf_indices_full: Vec<usize> = (0..total_merkle_leaves_full).collect();
+    let merkle_range_proof_for_all_leaves = witness.merkle_tree.generate_range_proof(
+        0,
+        total_merkle_leaves_full.saturating_sub(1),
+    ).expect("Merkle range proof generation failed");
+
+    let full_data_package = FRIGeneralProofPack {
+        master_commitment_root: commitment.root.clone(),
+        full_fri_proof: Some(proof.clone()),
+        polynomial_coefficients: poly.clone(),
+        sampled_leaf_indices: Some(all_leaf_indices_full),
+        sampled_leaves_data: Some(witness.folded_evals.clone()),
+        merkle_range_proof_for_sampled_leaves: Some(merkle_range_proof_for_all_leaves),
+        stir_fri_params: stir_fri_params.clone(),
+    };
+
+    let num_leaves_for_fraction = data_fraction.calculate(total_merkle_leaves_full)
+        .min(total_merkle_leaves_full).max(1);
+    let contiguous_leaf_indices_fractional: Vec<usize> = (0..num_leaves_for_fraction).collect();
+
+    let mut sampled_leaves_data_fractional = Vec::with_capacity(num_leaves_for_fraction);
+    for &leaf_idx in &contiguous_leaf_indices_fractional {
+        sampled_leaves_data_fractional.push(witness.folded_evals[leaf_idx].clone());
+    }
+
+    let merkle_range_proof_fractional = witness.merkle_tree.generate_range_proof(
+        0,
+        num_leaves_for_fraction.saturating_sub(1),
+    ).expect("Merkle range proof generation failed");
+
+    let num_coeffs_for_fractional_poly = (num_leaves_for_fraction * stir_fri_params.folding_factor)
+        .min(poly.coeffs().len());
+    let fractional_poly_coeffs = DensePolynomial::from_coefficients_vec(
+        poly.coeffs().iter().take(num_coeffs_for_fractional_poly).cloned().collect()
+    );
+
+    let fractional_data_package = FRIGeneralProofPack {
+        master_commitment_root: commitment.root.clone(),
+        full_fri_proof: Some(proof.clone()),
+        polynomial_coefficients: fractional_poly_coeffs,
+        sampled_leaf_indices: Some(contiguous_leaf_indices_fractional),
+        sampled_leaves_data: Some(sampled_leaves_data_fractional),
+        merkle_range_proof_for_sampled_leaves: Some(merkle_range_proof_fractional),
+        stir_fri_params: stir_fri_params.clone(),
+    };
+    (
+        full_data_package,
+        fractional_data_package,
+    )
+}
 
 /// Core FRI verification logic for a single proof pack.
-fn core_fri_verify(sharded_data_pack: &FRIGeneralProofPack) -> bool {
+pub fn core_fri_verify(sharded_data_pack: &FRIGeneralProofPack) -> bool {
     guard_let_else!(Some(ref fri_proof) = sharded_data_pack.full_fri_proof, {
         eprintln!("Critical: Full FRI proof not present in package. Cannot verify low-degree property.");
         return false;
@@ -324,55 +377,7 @@ impl DASScheme<FRIGeneralProofPack> for FRIScheme {
             _field: std::marker::PhantomData,
         };
 
-        let (commitment, witness, proof) = core_fri_prove(&poly, &stir_fri_params);
-
-        let total_merkle_leaves_full = witness.folded_evals.len();
-        let all_leaf_indices_full: Vec<usize> = (0..total_merkle_leaves_full).collect();
-        let merkle_range_proof_for_all_leaves = witness.merkle_tree.generate_range_proof(
-            0,
-            total_merkle_leaves_full.saturating_sub(1),
-        ).expect("Merkle range proof generation failed");
-
-        let full_data_package = FRIGeneralProofPack {
-            master_commitment_root: commitment.root.clone(),
-            full_fri_proof: Some(proof.clone()),
-            polynomial_coefficients: poly.clone(),
-            sampled_leaf_indices: Some(all_leaf_indices_full),
-            sampled_leaves_data: Some(witness.folded_evals.clone()),
-            merkle_range_proof_for_sampled_leaves: Some(merkle_range_proof_for_all_leaves),
-            stir_fri_params: stir_fri_params.clone(),
-        };
-
-        let num_leaves_for_fraction = data_fraction.calculate(total_merkle_leaves_full)
-            .min(total_merkle_leaves_full).max(1);
-        let contiguous_leaf_indices_fractional: Vec<usize> = (0..num_leaves_for_fraction).collect();
-
-        let mut sampled_leaves_data_fractional = Vec::with_capacity(num_leaves_for_fraction);
-        for &leaf_idx in &contiguous_leaf_indices_fractional {
-            sampled_leaves_data_fractional.push(witness.folded_evals[leaf_idx].clone());
-        }
-
-        let merkle_range_proof_fractional = witness.merkle_tree.generate_range_proof(
-            0,
-            num_leaves_for_fraction.saturating_sub(1),
-        ).expect("Merkle range proof generation failed");
-
-        let num_coeffs_for_fractional_poly = (num_leaves_for_fraction * stir_fri_params.folding_factor)
-            .min(poly.coeffs().len());
-        let fractional_poly_coeffs = DensePolynomial::from_coefficients_vec(
-            poly.coeffs().iter().take(num_coeffs_for_fractional_poly).cloned().collect()
-        );
-
-        let fractional_data_package = FRIGeneralProofPack {
-            master_commitment_root: commitment.root.clone(),
-            full_fri_proof: Some(proof.clone()),
-            polynomial_coefficients: fractional_poly_coeffs,
-            sampled_leaf_indices: Some(contiguous_leaf_indices_fractional),
-            sampled_leaves_data: Some(sampled_leaves_data_fractional),
-            merkle_range_proof_for_sampled_leaves: Some(merkle_range_proof_fractional),
-            stir_fri_params: stir_fri_params.clone(),
-        };
-
+        let (full_data_package, fractional_data_package) = fri_dual_prove(&poly, &stir_fri_params, data_fraction);
         ( Vec::new(), Vec::new(), full_data_package, Vec::new(), Vec::new(), fractional_data_package )
     }
 
@@ -380,22 +385,42 @@ impl DASScheme<FRIGeneralProofPack> for FRIScheme {
         core_fri_verify(pack)
     }
     fn size_metrics(&self, _c: &Vec<FsG1>, _p: &Vec<FsG1>, full: &FRIGeneralProofPack, _fc: &Vec<FsG1>, _fp: &Vec<FsG1>, frac: &FRIGeneralProofPack) -> SizeMetrics {
-        let full_sizes = calculate_single_global_pack_das_sizes(full, "FULL_GLOBAL");
-        let frac_sizes = calculate_single_global_pack_das_sizes(frac, "FRACTIONAL_GLOBAL");
+        let full_sizes = calculate_single_global_pack_das_sizes(full);
+        let frac_sizes = calculate_single_global_pack_das_sizes(frac);
         SizeMetrics::new( full_sizes.commitment_size, full_sizes.proof_elements_size, full_sizes.sharded_leaves_size, frac_sizes.commitment_size, frac_sizes.proof_elements_size, frac_sizes.sharded_leaves_size)
     }
     fn name(&self) -> &'static str { "FRIScheme" }
 }
 
 /// Internal struct to hold calculated sizes for one FRIProofPack.
-struct CalculatedGlobalPackSizes {
-    commitment_size: usize,
-    proof_elements_size: usize,
-    sharded_leaves_size: usize,
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CalculatedGlobalPackSizes {
+    pub commitment_size: usize,
+    pub proof_elements_size: usize,
+    pub sharded_leaves_size: usize,
+}
+
+// Addition trait (A + B)
+impl Add for CalculatedGlobalPackSizes {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self::Output {
+        Self {
+            commitment_size:     self.commitment_size     + rhs.commitment_size,
+            proof_elements_size: self.proof_elements_size + rhs.proof_elements_size,
+            sharded_leaves_size: self.sharded_leaves_size + rhs.sharded_leaves_size,
+        }
+    }
+}
+
+// Sum trait (`iter.sum()`)
+impl Sum for CalculatedGlobalPackSizes {
+    fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+        iter.fold(Self::default(), |acc, x| acc + x)
+    }
 }
 
 /// Calculates DAS-relevant sizes for a single FRIProofPack.
-fn calculate_single_global_pack_das_sizes(package: &FRIGeneralProofPack, _package_name_for_debug: &str) -> CalculatedGlobalPackSizes {
+pub fn calculate_single_global_pack_das_sizes(package: &FRIGeneralProofPack) -> CalculatedGlobalPackSizes {
     let mut root_bytes = Vec::new();
     package.master_commitment_root.serialize_compressed(&mut root_bytes).unwrap();
     let commitment_size = root_bytes.len();
