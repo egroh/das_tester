@@ -52,22 +52,69 @@ pub struct TimeMetrics {
 }
 #[derive(Encode, Decode, Debug)]
 pub struct SizeMetrics {
+    /// Total size of the full DAS scheme proof (commit_size + proof_size + sharded_size).
     pub total_size: usize,
+    /// Size of the commitment part of the full DAS scheme proof.
     pub commit_size: usize,
+    /// Size of the proof part of the full DAS scheme proof.
     pub proof_size: usize,
+    /// Size of the sharded part of the full DAS scheme proof.
     pub sharded_size: usize,
+    /// Total size of the fractional proof sent to the verifier
+    /// (fraction_commit_size + fraction_proof_size + fraction_sharded_size).
+    pub fraction_total_size: usize,
+    /// Fraction of the commitment size sent for verification.
+    pub fraction_commit_size: usize,
+    /// Fraction of the proof size sent for verification.
+    pub fraction_proof_size: usize,
+    /// Fraction of the sharded size sent for verification.
+    pub fraction_sharded_size: usize,
 }
+
 impl SizeMetrics {
-    pub fn new(commit_size: usize, proof_size: usize, sharded_size: usize) -> Self {
-        let total_size = proof_size + commit_size + sharded_size;
+    /// Creates a new `SizeMetrics` instance.
+    ///
+    /// The original sizes (commit_size, proof_size, sharded_size) represent the sizes computed by the
+    /// DASScheme for the whole block to be encoded. The fractional sizes (fraction_commit_size,
+    /// fraction_proof_size, fraction_sharded_size) represent the subset of data that will be sent to the
+    /// verifier. This bifurcation is useful for benchmarking both full proof generation and partial
+    /// verification.
+    ///
+    /// # Arguments
+    ///
+    /// * `commit_size` - The commitment size of the full DAS proof.
+    /// * `proof_size` - The proof size of the full DAS proof.
+    /// * `sharded_size` - The sharded size of the full DAS proof.
+    /// * `fraction_commit_size` - The fractional commitment size sent to the verifier.
+    /// * `fraction_proof_size` - The fractional proof size sent to the verifier.
+    /// * `fraction_sharded_size` - The fractional sharded size sent to the verifier.
+    ///
+    /// # Returns
+    ///
+    /// A new instance of `SizeMetrics` with both full and fractional total sizes computed.
+    pub fn new(
+        commit_size: usize,
+        proof_size: usize,
+        sharded_size: usize,
+        fraction_commit_size: usize,
+        fraction_proof_size: usize,
+        fraction_sharded_size: usize,
+    ) -> Self {
+        let total_size = commit_size + proof_size + sharded_size;
+        let fraction_total_size = fraction_commit_size + fraction_proof_size + fraction_sharded_size;
         SizeMetrics {
             total_size,
             commit_size,
             proof_size,
             sharded_size,
+            fraction_total_size,
+            fraction_commit_size,
+            fraction_proof_size,
+            fraction_sharded_size,
         }
     }
 }
+
 #[derive(Encode, Decode, Debug)]
 pub struct Metrics {
     pub time: TimeMetrics,

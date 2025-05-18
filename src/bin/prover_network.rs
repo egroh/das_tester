@@ -1,11 +1,11 @@
 use bincode::{config, Decode, Encode};
 use clap::Parser;
-use das_tester::das_executor::generate_2d_benchmark_data;
+use das_tester::das_executor::{generate_2d_benchmark_data, DataFraction};
 use das_tester::network::ControlMessage::ShutdownVerifier;
 use das_tester::network::NetworkMessage::ControlMessage;
 use das_tester::network::{receive_message, send_message, Metrics, NetworkMessage, ProofPackage, TimeMetrics};
 use das_tester::schemes::eip_4844_var::compute_challenge;
-use das_tester::schemes::{DASScheme, FRIDASCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, STIRSCHEME_FACTORY};
+use das_tester::schemes::{DASScheme, FRIROWSCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, STIRSCHEME_FACTORY};
 use kzg::G1;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
@@ -19,31 +19,32 @@ struct Args {
     #[arg(short, long, default_value = "127.0.0.1:8080")]
     address: String,
 
-    #[arg(short, long, default_value = "FRIDAScheme")]
+    #[arg(short, long, default_value = "FRIScheme")]
     scheme: String,
 }
 
-fn network_prove_verify<D: Encode + Decode>(
+fn network_prove_verify<D: Encode + Decode<()>>(
     das_scheme: &dyn DASScheme<D>,
     blobs: &Vec<Vec<FsFr>>,
     ts: &FsKZGSettings,
     stream: &Arc<Mutex<TcpStream>>,
+    data_fraction: &DataFraction,
 ) -> (Metrics, bool) {
     let start_total = Instant::now();
     let start_gen = Instant::now();
 
-    let (commitments, proofs, sharded_data) = das_scheme.prove(&blobs, &compute_challenge, &ts);
+    let (commitments, proofs, sharded_data, fraction_commitments, fraction_proofs, fraction_sharded_data) = das_scheme.prove(&blobs, &compute_challenge, &ts, &data_fraction);
     let generation_time = start_gen.elapsed().as_secs_f64();
 
-    let size_metrics = das_scheme.size_metrics(&commitments, &proofs, &sharded_data);
+    let size_metrics = das_scheme.size_metrics(&commitments, &proofs, &sharded_data, &fraction_commitments, &fraction_proofs, &fraction_sharded_data);
 
     let package = ProofPackage {
-        blobs: bincode::encode_to_vec(&sharded_data, config::standard()).unwrap(),
-        commitments: commitments.clone()
+        blobs: bincode::encode_to_vec(&fraction_sharded_data, config::standard()).unwrap(),
+        commitments: fraction_commitments.clone()
             .into_iter()
             .map(|fs_g1| fs_g1.to_bytes())
             .collect(),
-        proofs: proofs
+        proofs: fraction_proofs
             .into_iter()
             .map(|fs_g1| fs_g1.to_bytes())
             .collect(),
@@ -104,11 +105,14 @@ fn network_prove_verify<D: Encode + Decode>(
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
 
-    println!("Prover connecting to verifier at {}", args.address);
+    println!("Prover connecting to verifier at {} ...", args.address);
     let stream = Arc::new(Mutex::new(TcpStream::connect(&args.address).await?));
+    println!("Connected, starting benchmark");
 
-    let data_in_n: &[usize] = &[32, 64, 128];
+    let data_in_n: &[usize] = &[16];
     let data_in_m: &[usize] = &[4096];
+    let data_fractions = &[
+        DataFraction::Fractional(0.1)];
     let num_runs: usize = 1;
     let scheme_name = args.scheme.clone();
 
@@ -118,23 +122,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if scheme_name.eq_ignore_ascii_case("STIRScheme") {
         generate_2d_benchmark_data(
             STIRSCHEME_FACTORY, num_runs,
-            data_in_m, data_in_n, network_prove_verify, &stream);
+            data_in_m, data_in_n, data_fractions, network_prove_verify, &stream,
+        );
     } else if scheme_name.eq_ignore_ascii_case("FRIScheme") {
         generate_2d_benchmark_data(
             FRISCHEME_FACTORY, num_runs,
-            data_in_m, data_in_n, network_prove_verify, &stream);
-    } else if scheme_name.eq_ignore_ascii_case("FRIDAScheme") {
+            data_in_m, data_in_n, data_fractions,network_prove_verify, &stream,
+        );
+    } else if scheme_name.eq_ignore_ascii_case("FRIRowScheme") {
         generate_2d_benchmark_data(
-            FRIDASCHEME_FACTORY, num_runs,
-            data_in_m, data_in_n, network_prove_verify, &stream);
+            FRIROWSCHEME_FACTORY, num_runs,
+            data_in_m, data_in_n, data_fractions,network_prove_verify, &stream,
+        );
     } else if scheme_name.eq_ignore_ascii_case("KZG4844ICICLE") {
         generate_2d_benchmark_data(
             KZG4844ICICLE_FACTORY, num_runs,
-            data_in_m, data_in_n, network_prove_verify, &stream);
+            data_in_m, data_in_n, data_fractions,network_prove_verify, &stream,
+        );
     } else if scheme_name.eq_ignore_ascii_case("KZG4844Rust") {
         generate_2d_benchmark_data(
             KZG4844RUST_FACTORY, num_runs,
-            data_in_m, data_in_n, network_prove_verify, &stream);
+            data_in_m, data_in_n, data_fractions,network_prove_verify, &stream,
+        );
     } else {
         panic!("Invalid DAS scheme: {}", scheme_name);
     }

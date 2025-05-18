@@ -10,7 +10,8 @@ use crate::network::{SizeMetrics, TimeMetrics};
 const CSV_HEADER: &str = "timestamp,algorithm,data_in_n,data_in_m,mean_total_time,\
 stddev_total_time,mean_generation_time,stddev_generation_time,mean_transmission_time,\
 stddev_transmission_time,mean_verification_time,stddev_verification_time,\
-total_size,commit_size,proof_size,sharded_size";
+total_size,commit_size,proof_size,sharded_size,\
+fraction_total_size,fraction_commit_size,fraction_proof_size,fraction_sharded_size";
 
 /// Writes benchmark results to a **continuous log file** in CSV format.
 ///
@@ -52,7 +53,7 @@ pub fn write_results_to_csv(
         let timestamp = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
         writeln!(
             file,
-            "{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{},{},{}",
+            "{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{},{},{},{}",
             timestamp,
             algorithm,
             data_in_n,
@@ -68,7 +69,11 @@ pub fn write_results_to_csv(
             size_metrics.total_size,
             size_metrics.commit_size,
             size_metrics.proof_size,
-            size_metrics.sharded_size
+            size_metrics.sharded_size,
+            size_metrics.fraction_total_size,
+            size_metrics.fraction_commit_size,
+            size_metrics.fraction_proof_size,
+            size_metrics.fraction_sharded_size,
         )?;
     }
 

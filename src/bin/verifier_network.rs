@@ -3,7 +3,7 @@ use das_tester::das_executor::load_trusted_setup_filename_rust;
 use das_tester::network::{ControlMessage};
 use das_tester::network::{receive_message, send_message, NetworkMessage, VerifierMetrics};
 use das_tester::schemes::eip_4844_var::{compute_challenge, TRUSTED_SETUP_PATH};
-use das_tester::schemes::{DASScheme, FRIDASCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, STIRSCHEME_FACTORY};
+use das_tester::schemes::{DASScheme, FRIROWSCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, STIRSCHEME_FACTORY};
 use std::env::set_current_dir;
 use std::process::exit;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -19,7 +19,7 @@ struct Args {
     #[arg(short, long, default_value = "127.0.0.1:8080")]
     address: String,
 
-    #[arg(short, long, default_value = "FRIDAScheme")]
+    #[arg(short, long, default_value = "FRIScheme")]
     scheme: String,
 }
 /// Handles a single connection to the verifier.
@@ -30,7 +30,7 @@ struct Args {
 /// * `stream` - The TCP stream for the connection.
 /// * `das_scheme` - The DAS scheme instance for proof verification.
 /// * `ts` - The trusted setup used for verification.
-async fn handle_connection<S: bincode::Decode>(
+async fn handle_connection<S: bincode::Decode<()>>(
     mut stream: TcpStream,
     ts: FsKZGSettings,
     das_scheme_factory: fn() -> Box<dyn DASScheme<S>>,
@@ -113,8 +113,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Err(e) = handle_connection(stream, ts, FRISCHEME_FACTORY).await {
                     eprintln!("Error handling connection: {}", e);
                 }
-            } else if scheme_name.eq_ignore_ascii_case("FRIDAScheme") {
-                if let Err(e) = handle_connection(stream, ts, FRIDASCHEME_FACTORY).await {
+            } else if scheme_name.eq_ignore_ascii_case("FRIRowScheme") {
+                if let Err(e) = handle_connection(stream, ts, FRIROWSCHEME_FACTORY).await {
                     eprintln!("Error handling connection: {}", e);
                 }
             } else if scheme_name.eq_ignore_ascii_case("KZG4844ICICLE") {
