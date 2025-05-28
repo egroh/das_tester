@@ -261,12 +261,9 @@ where
 pub fn bench_testing<D: Send + Sync>(das_scheme_factory: fn() -> Box<dyn DASScheme<D>>) {
     let repetition_number: usize = 1;
     let block_m_list = [512];
-    let block_n_list = [16, 32, 64, 128, 256];
+    let block_n_list = [32, 64, 128];
     let data_fraction = [
-        DataFraction::Fractional(0.01),
-        DataFraction::Fractional(0.5),
         DataFraction::Fractional(0.1),
-        DataFraction::Fractional(0.15),
         DataFraction::Fractional(0.2),
         DataFraction::Fractional(0.3),
         DataFraction::Fractional(0.5)];

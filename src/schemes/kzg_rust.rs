@@ -1,7 +1,9 @@
-use crate::schemes::eip_4844_var::{blob_to_kzg_commitment_rust, compute_blob_kzg_proof_rust, verify_blob_kzg_proof_rust, BYTES_PER_FIELD_ELEMENT, BYTES_PER_G1};
+use crate::schemes::eip_4844_var::{blob_to_kzg_commitment_rust, compute_blob_kzg_proof_rust, verify_blob_kzg_proof_rust, BYTES_PER_FIELD_ELEMENT, BYTES_PER_G1, FSFR_PER_PROOF};
 use bincode::{Decode, Encode};
 use kzg::{FFTSettings, Fr, DAS};
 
+use crate::das_executor::DataFraction;
+use crate::network::SizeMetrics;
 use crate::schemes::DASScheme;
 use rust_kzg_blst::types::{
     fft_settings::FsFFTSettings,
@@ -11,33 +13,60 @@ use rust_kzg_blst::types::{
     ,
 };
 use stir::ark_std::iterable::Iterable;
-use crate::network::SizeMetrics;
-
 pub struct KZG4844Rust {}
 impl DASScheme<FsFrShardedBlobs> for KZG4844Rust {
-    fn prove(&self, data_in: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
-        let ext_blobs = tensor_expansion(data_in);
-        let commitments: Vec<FsG1> = ext_blobs
+    fn prove(&self, input_data: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings, data_fraction: &DataFraction) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs, Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
+
+        // 1) expand and chunk
+        let ext_blobs = tensor_expansion(input_data);
+        let chunks: Vec<Vec<FsFr>> = ext_blobs
             .iter()
-            .map(|blob| blob_to_kzg_commitment_rust(blob, ts).unwrap())
+            .flat_map(|blob| {
+                debug_assert!(blob.len() % FSFR_PER_PROOF == 0);
+                let n = blob.len() / FSFR_PER_PROOF;
+                (0..n).map(move |i| {
+                    let start = i * FSFR_PER_PROOF;
+                    blob[start..start + FSFR_PER_PROOF].to_vec()
+                })
+            })
             .collect();
 
-        // TODO actually use challenge_function
-
-        let proofs: Vec<FsG1> = ext_blobs
+        // 2) commit & proof once
+        let commitments: Vec<FsG1> = chunks
+            .iter()
+            .map(|c| blob_to_kzg_commitment_rust(c, ts).unwrap())
+            .collect();
+        let proofs: Vec<FsG1> = chunks
             .iter()
             .zip(commitments.iter())
-            .map(|(blob, commitment)| compute_blob_kzg_proof_rust(blob, commitment, ts).unwrap())
+            .map(|(c, cm)| compute_blob_kzg_proof_rust(c, cm, ts).unwrap())
             .collect();
 
-        (commitments, proofs, FsFrShardedBlobs { content: ext_blobs})
+        // 3) select the first n FsFr, rounded up to FSFR_PER_PROOF
+        let frac_bytes = data_fraction.calculate(ext_blobs.len() * ext_blobs[0].len() * BYTES_PER_FIELD_ELEMENT, );
+        let fsfr_needed = (frac_bytes + BYTES_PER_FIELD_ELEMENT - 1) / BYTES_PER_FIELD_ELEMENT;
+        let end_idx = ((fsfr_needed + FSFR_PER_PROOF - 1) / FSFR_PER_PROOF).min(chunks.len());
+
+        let fraction_commitments = commitments[0..end_idx].to_vec();
+        let fraction_proofs = proofs[0..end_idx].to_vec();
+        let fraction_blobs = chunks[0..end_idx].to_vec();
+
+        (
+            commitments,
+            proofs,
+            FsFrShardedBlobs { content: ext_blobs },
+            fraction_commitments,
+            fraction_proofs,
+            FsFrShardedBlobs { content: fraction_blobs },
+        )
     }
+
     fn verify(&self, commitments: Vec<FsG1>, proofs: Vec<FsG1>, blobs: &FsFrShardedBlobs,  challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
         verify(commitments, proofs, &blobs.content, challenge_function, ts)
     }
 
-    fn size_metrics(&self, commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
-        size_metrics(commitments, proofs, sharded_data)
+    fn size_metrics(&self, commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs, fraction_commitments: &Vec<FsG1>, fraction_proofs: &Vec<FsG1>, fraction_sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
+        size_metrics(commitments, proofs, sharded_data, fraction_commitments, fraction_proofs, fraction_sharded_data)
     }
 
     fn name(&self) -> &'static str {
@@ -60,11 +89,13 @@ pub fn verify(commitments: Vec<FsG1>, proofs: Vec<FsG1>, blobs: &Vec<Vec<FsFr>>,
     result
 }
 
-pub fn size_metrics(commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
+pub fn size_metrics(commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs, fraction_commitments: &Vec<FsG1>, fraction_proofs: &Vec<FsG1>, fraction_sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
     // Assume uniform length of second vectors in sharded_data
-    SizeMetrics::new(commitments.len() * BYTES_PER_G1, proofs.len() * BYTES_PER_G1, sharded_data.content.len() * sharded_data.content[0].len() * BYTES_PER_FIELD_ELEMENT)
+    SizeMetrics::new(commitments.len() * BYTES_PER_G1, proofs.len() * BYTES_PER_G1, sharded_data.content.len() * sharded_data.content[0].len() * BYTES_PER_FIELD_ELEMENT,
+                     fraction_commitments.len() * BYTES_PER_G1, fraction_proofs.len() * BYTES_PER_G1, fraction_sharded_data.content.len() * fraction_sharded_data.content[0].len() * BYTES_PER_FIELD_ELEMENT)
 }
 
+#[derive(Clone)]
 pub struct FsFrShardedBlobs {
     pub content: Vec<Vec<FsFr>>,
 }
@@ -91,7 +122,7 @@ impl Encode for FsFrShardedBlobs {
     }
 }
 
-impl Decode for FsFrShardedBlobs {
+impl<Context> Decode<Context> for FsFrShardedBlobs {
     fn decode<D: bincode::de::Decoder>(
         decoder: &mut D
     ) -> Result<Self, bincode::error::DecodeError> {
@@ -130,12 +161,24 @@ pub fn tensor_expansion(blobs: &Vec<Vec<FsFr>>) -> Vec<Vec<FsFr>> {
 
     // Step 1: Row-wise FFT (4096 => 8192)
     let mut ext_blobs: Vec<Vec<FsFr>> = blobs
-        .into_iter()
+        .iter()                              // borrow each row
         .map(|row| {
-            let odds = row_fft.das_fft_extension(&row).unwrap();
-            row.into_iter()
-                .zip(odds.into_iter())
-                .flat_map(|(even, odd)| vec![even.clone(), odd]) // Interleave even and odd elements
+            // ① natural → bit-reversed
+            let mut row_rev = bit_reversed_vec(row);
+
+            // ② compute the missing odds (by value)
+            let mut odds = row_fft
+                .das_fft_extension(&row_rev)
+                .unwrap();
+
+            // ③ bit-reversed → natural
+            bit_reverse_in_place(&mut odds);
+
+            // ④ interleave evens and odds by value: clone the evens, take odds by move
+            row.iter()
+                .cloned()                    // FsFr, not &FsFr
+                .zip(odds.into_iter())       // FsFr by value
+                .flat_map(|(even, odd)| [even, odd])
                 .collect::<Vec<FsFr>>()
         })
         .collect();
@@ -165,4 +208,30 @@ pub fn tensor_expansion(blobs: &Vec<Vec<FsFr>>) -> Vec<Vec<FsFr>> {
     }
 
     ext_blobs
+}
+
+/// Return `i` with its `bits` low-order bits reversed
+#[inline]
+fn bitrev(i: usize, bits: u32) -> usize {
+    // `reverse_bits` exists for all integer types since Rust 1.37
+    i.reverse_bits() >> (usize::BITS - bits)
+}
+
+/// In-place bit-reversal permutation (natural → bit-reversed or the other way round)
+pub fn bit_reverse_in_place<T>(v: &mut [T]) {
+    debug_assert!(v.len().is_power_of_two());
+    let bits = v.len().trailing_zeros();
+    for i in 0..v.len() {
+        let j = bitrev(i, bits);
+        if j > i {
+            v.swap(i, j);
+        }
+    }
+}
+
+/// Return a *new* vector that is the bit-reversed permutation of `src`
+pub fn bit_reversed_vec<T: Clone>(src: &[T]) -> Vec<T> {
+    let mut out = src.to_vec();
+    bit_reverse_in_place(&mut out);
+    out
 }

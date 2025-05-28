@@ -109,10 +109,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let stream = Arc::new(Mutex::new(TcpStream::connect(&args.address).await?));
     println!("Connected, starting benchmark");
 
-    let data_in_n: &[usize] = &[16];
+    let data_in_n: &[usize] = &[4, 8, 16, 32, 64];
     let data_in_m: &[usize] = &[4096];
     let data_fractions = &[
-        DataFraction::Fractional(0.1)];
+        DataFraction::Fractional(0.1),
+        DataFraction::Fractional(0.2),
+        DataFraction::Fractional(0.3),
+        DataFraction::Fractional(0.4),
+    ];
     let num_runs: usize = 1;
     let scheme_name = args.scheme.clone();
 

@@ -34,6 +34,7 @@ pub const BYTES_PER_FIELD_ELEMENT: usize = 32;
 pub const BYTES_PER_PROOF: usize = 48;
 pub const BYTES_PER_COMMITMENT: usize = 48;
 
+pub const FSFR_PER_PROOF: usize = 16;
 pub const TRUSTED_SETUP_PATH: &str = "src/trusted_setup.txt";
 
 // Currently, we only support fixed amount of G1 and G2 points contained in trusted setups.

@@ -12,7 +12,7 @@ use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
 // verifier_main.rs
 use tokio::net::{TcpListener, TcpStream};
 use das_tester::schemes;
-use das_tester::schemes::stir_das::STIRDASScheme;
+use das_tester::schemes::stir_das::STIRScheme;
 
 #[derive(Parser)]
 struct Args {

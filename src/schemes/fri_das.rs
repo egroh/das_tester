@@ -217,12 +217,11 @@ pub struct FRIScheme {
 
 impl FRIScheme {
     pub fn new() -> Self {
-        let fri_folding_factor = 8; // Standard folding factor
         FRIScheme {
             security_level: 120, // Target cryptographic security level in bits
             protocol_security_level: 100, // Soundness error target for FRI protocol
             starting_rate: 2, // For 4x expansion (1 << 2 = 4).
-            fri_folding_factor,
+            fri_folding_factor: 8, // Standard folding factor
             fiat_shamir_config: default_fs_config(),
         }
     }

@@ -58,10 +58,10 @@ pub struct FRIRowScheme {
 impl FRIRowScheme {
     pub fn new() -> Self {
         Self {
-            security_level: 120,
-            protocol_security_level: 100,
-            starting_rate: 1, // For 2x expansion per row poly (after tensor_expansion)
-            fri_folding_factor: 8,
+            security_level: 120, // Target cryptographic security level in bits
+            protocol_security_level: 100, // Soundness error target for FRI protocol
+            starting_rate: 2, // For 4x expansion (1 << 2 = 4).
+            fri_folding_factor: 8, // Standard folding factor
             fiat_shamir_config: default_fs_config(),
         }
     }
