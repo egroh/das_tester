@@ -16,9 +16,9 @@ fn main() {
     let mut nvcc = cc::Build::new();
 
     println!("Compiling icicle library using arch: {}", &arch);
-
+    nvcc.flag("-ccbin=gcc-13.3");
     nvcc.cuda(true);
-    nvcc.ccbin(true);
+    nvcc.ccbin(false);
     nvcc.debug(false);
     nvcc.flag(&arch);
     nvcc.flag("--std=c++17");
