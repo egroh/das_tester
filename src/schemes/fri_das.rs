@@ -1,15 +1,12 @@
 use bincode::{error::{DecodeError, EncodeError}, Decode, Encode};
 use kzg::Fr;
-use std::borrow::Borrow;
 use std::iter::Sum;
 use std::ops::Add;
 use stir::ark_crypto_primitives::{
-    crh::{CRHScheme, TwoToOneCRHScheme},
     merkle_tree::Config as ArkMerkleConfig,
-    sponge::CryptographicSponge,
 };
 use stir::ark_ff::{PrimeField, Zero};
-use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial, EvaluationDomain, Polynomial};
+use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial, Polynomial};
 use stir::ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use stir::ark_std::test_rng;
 use stir::crypto::{
@@ -23,7 +20,7 @@ use stir::fri::common::Proof as FriStirProof;
 use stir::fri::prover::FriProver as FriProverType;
 use stir::fri::verifier::FriVerifier as FRIVerifierType;
 use stir::ldt::{CommitmentTrait, WitnessTrait};
-use stir::ldt::{Prover as StirProverTrait, Prover, Verifier as StirVerifierTrait, Verifier};
+use stir::ldt::{Prover, Verifier};
 use stir::parameters::{Parameters as StirParameters, SoundnessType};
 
 use crate::das_executor::DataFraction;
@@ -38,8 +35,24 @@ pub type CurrentMerkleConfig = StirSha3MerkleParams<F>;
 pub type CurrentSponge = StirSponge;
 
 // --- FRIGeneralProofPack Definition ---
-/// Represents the data package for FRI, usable for both full and fractional proofs.
-/// It contains the necessary cryptographic elements to verify data availability and integrity.
+/// Represents a generalized proof package for an IOPP-based Data Availability Sampling scheme,
+/// functioning as an Erasure Code Commitment (ECC) as defined in the FRIDA paper.
+///
+/// This structure encapsulates all the necessary components for a DAS scheme built from an
+/// Interactive Oracle Proof of Proximity (IOPP) like FRI or STIR. It is "general" because
+/// the `StirLibProof` type parameter allows it to hold a proof from either protocol.
+///
+/// ### FRIDA Framework Correlation:
+/// - **Commitment (`com`):** The `master_commitment_root` serves as the primary commitment. It is the
+///   Merkle root of the erasure-coded data (the polynomial evaluations).
+/// - **Encoding (`π`):** The encoding is formed by the `sampled_leaves_data` (Merkle leaves) paired
+///   with their corresponding `merkle_range_proof_for_sampled_leaves` (openings).
+/// - **Code-Binding:** The `full_fri_proof` is the IOPP proof that attests to the low-degree nature
+///   of the data committed to by `master_commitment_root`. This ensures that all openings are
+///   consistent with a single valid Reed-Solomon codeword, providing the code-binding property
+///   essential for DAS consistency.
+/// - **Position-Binding:** The security of the Merkle tree, verified via `merkle_range_proof_for_sampled_leaves`,
+///   ensures that a commitment at a specific position cannot be opened to two different values.
 #[derive(Clone)]
 pub struct FRIGeneralProofPack<StirLibProof> {
     /// The root commitment (Merkle root) of the polynomial's evaluations.
@@ -237,7 +250,25 @@ pub fn convert_vec_to_polynomial_global(input_data: &Vec<Vec<FsFr>>) -> DensePol
     DensePolynomial::from_coefficients_vec(converted_coeffs)
 }
 
-/// Core FRI proving logic for fractional and full proof.
+/// Core proving logic that implements the `Com` (Commit) algorithm of the Erasure Code Commitment
+/// scheme defined in the FRIDA paper.
+///
+/// This function takes a polynomial representing the original data and generates the full proof package,
+/// which acts as the commitment and provides the necessary components for generating the DAS encoding.
+///
+/// ### Process Breakdown:
+/// 1.  **Erasure Coding:** The input `poly` is evaluated over a larger domain. This is the erasure
+///     coding step, transforming the data into a redundant format (a Reed-Solomon codeword).
+/// 2.  **Commitment Generation:** A Merkle tree is constructed over the evaluations (the codeword).
+///     The root of this tree becomes the `master_commitment_root`, which is the primary, succinct
+///     commitment to the data. This corresponds to `Com` in the ECC scheme.
+/// 3.  **IOPP Proof Generation:** An IOPP prover (either FRI or STIR, specified by `ProverImpl`) is
+///     executed on the committed evaluations. This generates the `full_fri_proof`, which proves that
+///     the committed data is indeed a low-degree polynomial (a valid codeword). This proof is essential
+///     for ensuring the code-binding property of the ECC.
+///
+/// The function returns two packages: one representing the proof for the full dataset and another
+/// for a requested fraction, which is used for sampling verification.
 pub fn fri_core_prove<ProverImpl: Prover<F, CurrentMerkleConfig, CurrentSponge>>(poly: &DensePolynomial<F>, stir_fri_params: &StirParameters<F, CurrentMerkleConfig, CurrentSponge>, data_fraction: &DataFraction) -> (FRIGeneralProofPack<ProverImpl::Proof>, FRIGeneralProofPack<ProverImpl::Proof>) {
     let prover = ProverImpl::new(stir_fri_params.clone());
     let (commitment, witness) = prover.commit(poly.clone());
@@ -295,7 +326,23 @@ pub fn fri_core_prove<ProverImpl: Prover<F, CurrentMerkleConfig, CurrentSponge>>
     )
 }
 
-/// Core FRI verification logic for a single proof pack.
+/// Core verification logic that implements the `Ver` (Verify) algorithm of the Erasure Code
+/// Commitment scheme from the FRIDA paper.
+///
+/// This function corresponds to the checks a light client would perform upon receiving a data sample.
+/// It verifies the integrity and consistency of the provided data against the public commitment.
+///
+/// ### Verification Steps:
+/// 1.  **Code-Binding Check:** It first verifies the `full_fri_proof` (the IOPP proof) against the
+///     `master_commitment_root`. This step confirms that the commitment corresponds to a valid
+///     codeword (a low-degree polynomial), ensuring the code-binding property. A failure here
+///     implies the entire dataset is invalid.
+/// 2.  **Position-Binding Check:** It then verifies the `merkle_range_proof_for_sampled_leaves` against
+///     the same `master_commitment_root`. This confirms that the provided `sampled_leaves_data` are
+///     authentic parts of the committed dataset, ensuring the position-binding property. A failure
+///     here implies the specific sample is invalid or fraudulent.
+///
+/// A successful verification provides high confidence in the availability and integrity of the sampled data.
 pub fn core_fri_verify<VerifierImpl: Verifier<F, CurrentMerkleConfig, CurrentSponge>>(sharded_data_pack: &FRIGeneralProofPack<VerifierImpl::Proof>) -> bool {
     guard_let_else!(Some(ref fri_proof) = sharded_data_pack.full_fri_proof, {
         eprintln!("Critical: Full FRI proof not present in package. Cannot verify low-degree property.");

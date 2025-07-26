@@ -58,7 +58,7 @@ where
         let mut degrees = vec![d];
         let mut num_rounds = 0;
         while d > parameters.stopping_degree {
-            assert!(d % parameters.folding_factor == 0);
+            assert_eq!(d % parameters.folding_factor, 0);
             d /= parameters.folding_factor;
             degrees.push(d);
             num_rounds += 1;

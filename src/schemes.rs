@@ -5,7 +5,6 @@ use crate::schemes::fri_row_das::{FRIAggregatedProofPack, FRIRowScheme};
 use crate::schemes::kzg_icicle::KZG4844ICICLE;
 use crate::schemes::kzg_rust::{FsFrShardedBlobs, KZG4844Rust};
 use crate::schemes::stir_das::{STIRScheme, STIRProofPack};
-use kzg::{Fr, G1};
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::g1::FsG1;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;

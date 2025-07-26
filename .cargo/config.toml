@@ -1,0 +1,3 @@
+[build]
+# Silence all lints (warnings → allow) coming from upstream crates
+rustflags = ["--cap-lints=allow"]

@@ -8,9 +8,11 @@ use ::fast_danksharding::icicle_utils::utils::u64_vec_to_u32_vec;
 use kzg::{FFTSettings, Fr, G1GetFp, G1};
 
 
+use crate::das_executor::DataFraction;
 use crate::network::SizeMetrics;
+use crate::schemes::eip_4844_var::{BYTES_PER_FIELD_ELEMENT, FSFR_PER_PROOF};
 use crate::schemes::kzg_rust::FsFrShardedBlobs;
-use crate::schemes::{kzg_rust, DASScheme, KZG4844ICICLE_FACTORY};
+use crate::schemes::{kzg_rust, DASScheme};
 use rust_kzg_blst::types::fft_settings::FsFFTSettings;
 use rust_kzg_blst::types::{
     fr::FsFr,
@@ -23,10 +25,10 @@ use stir::ark_std::iterable::Iterable;
 
 pub struct KZG4844ICICLE {}
 impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
-    fn prove(&self, blobs: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
+    fn prove(&self, input_data: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings, data_fraction: &DataFraction) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs, Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
 
         let d_in: Vec<Scalar> = from_limbs(
-            blobs.iter()
+            input_data.iter()
                 .flat_map(|blob| {
                     blob.iter().flat_map(|element| {
                         element.to_bytes().chunks_exact(4)
@@ -39,8 +41,8 @@ impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
             Scalar::from_limbs_be
         );
 
-        let n_rows = blobs.len();
-        let m_points = blobs[0].len();
+        let n_rows = input_data.len();
+        let m_points = input_data[0].len();
 
         // assert_eq!(d_in.len() * SCALAR_LIMBS, N_ROWS * blobs[0].len() / 4);
 
@@ -79,7 +81,7 @@ impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
         let s = vec![srs.clone(); 2].concat();
 
         let mut q_ = Vec::<Vec<Point>>::new();
-        const L: usize = 16;
+
         // println!("loaded test data, processing...");
 
         //TODO: branches and many steps can be parallel
@@ -105,6 +107,13 @@ impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
         // K0 = MSM_rows(C_rows) (256x1)
         let k0 = msm_batch(&vec![s_affine; n_rows].concat(), &c_rows, n_rows, 0);
         // println!("K0 {:0.3?}", br1_time.elapsed());
+
+        // Debugging Code
+        //let comm_icl = points_to_fsg1(k0.clone())[0];
+        //let comm_rst = blob_to_kzg_commitment_rust(&input_data[0], ts).unwrap();
+
+        //let ele_icl = comm_icl.0.x.l;
+        //let ele_rst = comm_rst.0.x.l;
 
 
         // B0 = ECINTT_col(K0) N_ROWS x 1 (256x1)
@@ -215,6 +224,131 @@ impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
             .collect::<Vec<_>>();
 
 
+// Debugging Code
+//      fn ps(s: Scalar) -> u8 {
+//          (s.s.s[0] & 0xff) as u8
+//      }
+//
+//
+//        let extract_submatrix = |matrix: &[Scalar], i: usize, j: usize, ma_len: usize, size: usize| -> Vec<Vec<u8>> {
+//            let mut submatrix = Vec::with_capacity(size);
+//            for k in 0..size {
+//                let mut row = Vec::with_capacity(size);
+//                for m in 0..size {
+//                    let original_index = (i + k) * ma_len + (j + m);
+//                    row.push(ps(matrix[original_index]));
+//                }
+//                submatrix.push(row);
+//            }
+//
+//            submatrix
+//        };
+//
+//        let extract_submatrix_vec = |matrix: &[Vec<Scalar>], i: usize, j: usize,  size: usize| -> Vec<Vec<u8>> {
+//            let mut submatrix = Vec::with_capacity(size);
+//            for k in 0..size {
+//                let mut row = Vec::with_capacity(size);
+//                for m in 0..size {
+//                    row.push(ps(matrix[(i + k)][j+m]));
+//                }
+//                submatrix.push(row);
+//            }
+//
+//            submatrix
+//        };
+//
+//        fn print_matrix(matrix: &Vec<Vec<u8>>) {
+//            for row in matrix {
+//                for &val in row {
+//                    print!("{:02x} ", val); // Print each value in hexadecimal format
+//                }
+//                println!(); // New line after each row
+//            }
+//        }
+//
+//        fn print_vec(vec: &Vec<FsFr>) {
+//            for limb in from_limbs(
+//                        vec.iter().flat_map(|element| {
+//                            element.to_bytes().chunks_exact(4)
+//                                .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect::<Vec<_>>()
+//                        })
+//                    .collect(),
+//                SCALAR_LIMBS,
+//                Scalar::from_limbs_be) {
+//                let u = ps(limb);
+//                print!("{:02x} ", u);
+//            }
+//            println!();
+//        }
+//
+//        let n_rows = input_data.len();
+//        let n_cols = input_data[0].len();
+//        let row_fft = FsFFTSettings::new(n_cols.ilog2() as usize + 1).unwrap();
+//        let col_fft = FsFFTSettings::new(n_rows.ilog2() as usize + 1).unwrap();
+//
+//        assert_eq!(u_set.expanded_roots_of_unity, col_fft.expanded_roots_of_unity);
+//        assert_eq!(w_set.expanded_roots_of_unity, row_fft.expanded_roots_of_unity);
+//
+//        // Step 1: Row-wise FFT (4096 => 8192)
+//        // Create an empty vector to hold the extended blobs
+//        let mut ext_blobs: Vec<Vec<FsFr>> = tensor_expansion(input_data);
+//
+//
+//        for i in (0..n_rows) {
+//            for j in (0..n_cols) {
+//                let a = input_data[i][j];
+//                let b = ext_blobs[i][j*2];
+//                assert_eq!(a,b);
+//            }
+//        }
+//
+//        let ext_blobs_limb: Vec<Scalar> = from_limbs(
+//            (&ext_blobs).iter()
+//                .flat_map(|blob| {
+//                    blob.iter().flat_map(|element| {
+//                        element.to_bytes().chunks_exact(4)
+//                            .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect::<Vec<_>>()
+//                    })
+//                })
+//                .collect(),
+//            SCALAR_LIMBS,
+//            Scalar::from_limbs_be
+//        );
+//
+//        for i in (0..n_rows) {
+//            for j in (0..n_cols) {
+//                let a = d_in[i * m_points + j];
+//                let b = d_b4rbo[i][j * 2];
+//                assert_eq!(a,b);
+//            }
+//        }
+//
+//        for i in (0..n_rows) {
+//            for j in (0..n_cols) {
+//                let a = d_in[i * m_points + j];
+//                let b = ext_blobs_limb[i * (m_points*2) + j*2];
+//                assert_eq!(a,b);
+//            }
+//        }
+//        let submat_size = min(min(n_cols*2, n_rows*2), 8);
+//        let c_cuda = extract_submatrix_vec(&d, 0, 0, submat_size);
+//        let c_rust = extract_submatrix(&ext_blobs_limb, 0, 0, m_points*2, submat_size);
+//
+//        println!("rust");
+//        print_matrix(&c_rust);
+//        println!("icicle");
+//        print_matrix(&c_cuda);
+//
+//        for i in (0..n_rows) {
+//            for j in (0..2*m_points) {
+//                let a = d_b4rbo[i][j];
+//                let b = ext_blobs_limb[i * (m_points*2) + j];
+//                assert_eq!(a, b);
+//            }
+//        }
+//
+//        println!("IDENTICAL!!!!!!!!! [insert party sounds here]");
+//
         // println!("Branch2 {:0.3?}", br2_time.elapsed());
 
         ////////////////////////////////
@@ -222,7 +356,7 @@ impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
 
         let d_b4rbo_flat = d_b4rbo.concat();
         let mut d0 = vec![s.clone(); 2 * n_rows].concat();
-        let mut d1 = vec![Point::infinity(); (2 * n_rows) * (2 * m_points / L)];
+        let mut d1 = vec![Point::infinity(); (2 * n_rows) * (2 * m_points / FSFR_PER_PROOF)];
 
         ////////////////////////////////
         // let br3_time = Instant::now();
@@ -230,7 +364,7 @@ impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
         // println!("mult batch d0 {:0.3?}", br3_time.elapsed());
 
 
-        addp_vec(&mut d1, &d0, 2 * n_rows, 2 * m_points, L, 0);
+        addp_vec(&mut d1, &d0, 2 * n_rows, 2 * m_points, FSFR_PER_PROOF, 0);
         // println!("add batch d0 + d1 {:0.3?}", br3_time.elapsed());
 
 
@@ -279,23 +413,76 @@ impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
 
         let k_out = points_to_fsg1(k);
         let p_out = points_to_fsg1(delta1);
-        let d_out = d.iter().map(|row| scalars_to_fsfrs(row)).collect();
+        let d_out: Vec<Vec<FsFr>> = d.iter().map(|row| scalars_to_fsfrs(row)).collect();
 
-        //TODO the code above does not work properly, we therefore replace all results with identity
+        //HACK the code above does not work properly, we therefore replace all results with identity
         let k_out_id = k_out.iter().map(|_| FsG1::identity()).collect::<Vec<_>>()
             .to_vec();
         let p_out_id = p_out.iter().map(|_| FsG1::identity()).collect::<Vec<_>>()
             .to_vec();
 
-        (k_out_id, p_out_id, FsFrShardedBlobs { content: d_out})
-    }
+        let data_chunks: Vec<Vec<FsFr>> = d_out
+            .iter()
+            .flat_map(|blob| {
+                debug_assert!(blob.len() % FSFR_PER_PROOF == 0);
+                let n = blob.len() / FSFR_PER_PROOF;
+                (0..n).map(move |i| {
+                    let start = i * FSFR_PER_PROOF;
+                    blob[start..start + FSFR_PER_PROOF].to_vec()
+                })
+            })
+            .collect();
 
+        // Calculate the fraction of data needed
+        let total_bytes = d_out.len() * d_out[0].len() * BYTES_PER_FIELD_ELEMENT;
+        let frac_bytes = data_fraction.calculate(total_bytes);
+        // Convert bytes to field elements (rounded up)
+        let fsfr_needed = (frac_bytes + BYTES_PER_FIELD_ELEMENT - 1) / BYTES_PER_FIELD_ELEMENT;
+        // Convert field elements to chunks (rounded up)
+        let chunks_needed = (fsfr_needed + FSFR_PER_PROOF - 1) / FSFR_PER_PROOF;
+        // Ensure we don't request more than available
+        let end_idx = chunks_needed.min(data_chunks.len());
+        // Calculate how many row commitments we need
+        let end_idx_k = (fsfr_needed / m_points).min(k_out_id.len());
+
+        // Select the fraction of commitments and proofs
+        let fraction_commitments = k_out_id[0..end_idx_k].to_vec();
+        let fraction_proofs = p_out_id[0..end_idx].to_vec();
+
+        // Create fractional blobs (if d_out is organized as chunks)
+        // This assumes d_out structure matches our requirement - may need adjustment
+        let fraction_blobs = data_chunks
+            .iter()
+            .take(end_idx)
+            .cloned()
+            .collect();
+        (
+            k_out_id,
+            p_out_id,
+            FsFrShardedBlobs { content: d_out },
+            fraction_commitments,
+            fraction_proofs,
+            FsFrShardedBlobs { content: fraction_blobs }
+        )
+    }
     fn verify(&self, commitments: Vec<FsG1>, proofs: Vec<FsG1>, sharded_data: &FsFrShardedBlobs, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {
-        kzg_rust::verify(commitments, proofs, &sharded_data.content, challenge_function, ts)
+        // HACK: Duplicate commitments to match the number of proofs for benchmarking.
+        // This is not cryptographically correct and will not result in useful information.
+        let mut duplicated_commitments = Vec::new();
+        if !commitments.is_empty() {
+            duplicated_commitments = commitments
+                .iter()
+                .cloned()
+                .cycle()
+                .take(proofs.len())
+                .collect();
+        }
+
+        kzg_rust::verify(duplicated_commitments, proofs, &sharded_data.content, challenge_function, ts)
     }
 
-    fn size_metrics(&self, commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
-        kzg_rust::size_metrics(commitments, proofs, sharded_data)
+    fn size_metrics(&self, commitments: &Vec<FsG1>, proofs: &Vec<FsG1>, sharded_data: &FsFrShardedBlobs, fraction_commitments: &Vec<FsG1>, fraction_proofs: &Vec<FsG1>, fraction_sharded_data: &FsFrShardedBlobs) -> SizeMetrics {
+        kzg_rust::size_metrics(commitments, proofs, sharded_data, fraction_commitments, fraction_proofs, fraction_sharded_data)
     }
 
     fn name(&self) -> &'static str {

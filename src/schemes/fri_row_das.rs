@@ -1,23 +1,17 @@
-use std::borrow::Borrow;
+use crate::das_executor::DataFraction;
+use crate::network::SizeMetrics;
+use crate::schemes::fri_das::{calculate_single_global_pack_das_sizes, core_fri_verify, fri_core_prove, CalculatedGlobalPackSizes, FRIProofPack, FriProverS, FriVerifierS};
+use crate::schemes::fri_das::{convert_fr_to_field, F};
+use crate::schemes::DASScheme;
 use bincode::{error::{DecodeError, EncodeError}, Decode, Encode};
-use stir::ark_crypto_primitives::{
-    crh::{CRHScheme, TwoToOneCRHScheme},
-    sponge::CryptographicSponge,
-};
-use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial, EvaluationDomain};
+use rust_kzg_blst::types::{fr::FsFr, g1::FsG1, kzg_settings::FsKZGSettings};
+use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial};
 use stir::ark_std::test_rng;
 use stir::crypto::{
     fs::blake3::{default_fs_config, Blake3Config},
     merkle_tree::sha3 as stir_merkle_sha3,
 };
-use stir::ldt::{Prover as StirProverTrait, Verifier as StirVerifierTrait};
 use stir::parameters::{Parameters as StirParameters, SoundnessType};
-use crate::das_executor::DataFraction;
-use crate::network::SizeMetrics;
-use rust_kzg_blst::types::{fr::FsFr, g1::FsG1, kzg_settings::FsKZGSettings};
-use crate::schemes::fri_das::{calculate_single_global_pack_das_sizes, core_fri_verify, fri_core_prove, CalculatedGlobalPackSizes, FRIGeneralProofPack, FRIProofPack, FriProverS, FriVerifierS};
-use crate::schemes::fri_das::{convert_fr_to_field, F};
-use crate::schemes::DASScheme;
 
 // --- FRIRowScheme Structs ---
 
@@ -45,7 +39,20 @@ impl Encode for FRIAggregatedProofPack {
     }
 }
 
-
+/// Implements a row-oriented Data Availability Sampling (DAS) scheme using FRI.
+///
+/// This scheme represents an architectural choice regarding data granularity. Instead of treating
+/// the entire `n x m` data matrix as a single object (as in the global `FRIScheme`), this
+/// implementation processes each of the `n` rows independently.
+///
+/// For each row, it performs the full DAS construction as described in `fri_das.rs`:
+/// 1. The row is treated as the coefficients of a polynomial.
+/// 2. The `fri_core_prove` function is called to generate a complete `FRIProofPack` for that row.
+///    This includes a unique Merkle root commitment and a full FRI proof for that row's data.
+///
+/// The final output is a `FRIAggregatedProofPack` which contains a vector of `n` independent
+/// proof packages. This structure allows for parallel proof generation and verification but results
+/// in a larger total commitment size (`n` Merkle roots instead of one).
 pub struct FRIRowScheme {
     pub security_level: usize,
     pub protocol_security_level: usize,

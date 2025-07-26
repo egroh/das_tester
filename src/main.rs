@@ -1,9 +1,13 @@
-use das_tester::das_executor::bench_testing;
-use das_tester::schemes::fri_das::FRIScheme;
-use das_tester::schemes::fri_row_das::FRIRowScheme;
-use das_tester::schemes::kzg_icicle::KZG4844ICICLE;
-use das_tester::schemes::kzg_rust::KZG4844Rust;
-use das_tester::schemes::stir_das::STIRScheme;
+#![allow(unused_imports)]
+
+use das_tester::{
+    schemes::kzg_rust::KZG4844Rust,
+    schemes::kzg_icicle::KZG4844ICICLE,
+    schemes::fri_row_das::FRIRowScheme,
+    schemes::fri_das::FRIScheme,
+    das_executor::bench_testing,
+    schemes::stir_das::STIRScheme
+};
 
 fn main() {
 

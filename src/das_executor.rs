@@ -1,4 +1,5 @@
 use rand::Rng;
+use stir::ark_std::rand::RngCore;
 use std::env::set_current_dir;
 use std::fs::File;
 use std::io::Read;
@@ -6,18 +7,23 @@ use std::time::Instant;
 
 use crate::schemes::eip_4844_var::{
     bytes_to_blob, compute_challenge, load_trusted_setup_rust, load_trusted_setup_string,
-    BYTES_PER_FIELD_ELEMENT, TRUSTED_SETUP_PATH,
+    BYTES_PER_FIELD_ELEMENT,
 };
 use crate::schemes::DASScheme;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
 
+use crate::csv_writer::write_results_to_csv;
 use crate::network::{Metrics, SizeMetrics, TimeMetrics};
+use kzg::{FFTSettings, Fr, G1Mul, G2Mul, KZGSettings};
 use rayon::iter::IntoParallelRefIterator;
 use rayon::iter::ParallelIterator;
+use rust_kzg_blst::consts::{G1_GENERATOR, G2_GENERATOR};
+use rust_kzg_blst::types::fft_settings::FsFFTSettings;
+use rust_kzg_blst::types::g1::FsG1;
+use rust_kzg_blst::types::g2::FsG2;
 use std::sync::{Arc, Mutex};
-
-use crate::csv_writer::write_results_to_csv;
+use stir::ark_std::test_rng;
 
 #[derive(Debug, Clone, Copy)]
 pub enum DataFraction {
@@ -199,8 +205,8 @@ fn perform_proving_and_verification<D>(
 pub fn generate_2d_benchmark_data<F, D, A>(
     das_scheme_factory: fn() -> Box<dyn DASScheme<D>>,
     num_runs: usize,
-    block_m_list: &[usize],
     block_n_list: &[usize],
+    block_m_list: &[usize],
     data_fraction: &[DataFraction],
     prove_verify: F,
     auxiliary_data: &A,
@@ -212,7 +218,6 @@ where
     A: Send + Sync,
 {
     set_current_dir(env!("CARGO_MANIFEST_DIR")).unwrap();
-    let ts = load_trusted_setup_filename_rust(TRUSTED_SETUP_PATH).unwrap();
     let results = Arc::new(Mutex::new(Vec::new()));
 
     rayon::ThreadPoolBuilder::new()
@@ -225,6 +230,9 @@ where
                 let mut rng = rand::rng();
 
                 for &block_m in block_m_list {
+                    // For expansion factor 2
+                    let ts = generate_kzg_settings(block_m * 2, None);
+
                     for data_fraction in data_fraction {
                         let mut runs_metrics = vec![];
                         let mut size_metrics = None;
@@ -260,19 +268,16 @@ where
 
 pub fn bench_testing<D: Send + Sync>(das_scheme_factory: fn() -> Box<dyn DASScheme<D>>) {
     let repetition_number: usize = 1;
-    let block_m_list = [512];
-    let block_n_list = [32, 64, 128];
+    let block_m_list = [2048];
+    let block_n_list = [2];
     let data_fraction = [
-        DataFraction::Fractional(0.1),
-        DataFraction::Fractional(0.2),
-        DataFraction::Fractional(0.3),
-        DataFraction::Fractional(0.5)];
+        DataFraction::Fractional(1.0)];
 
     let _ = generate_2d_benchmark_data(
         das_scheme_factory,
         repetition_number,
-        &block_m_list,
         &block_n_list,
+        &block_m_list,
         &data_fraction,
         perform_proving_and_verification,
         &(),
@@ -293,14 +298,72 @@ pub fn generate_random_blob_bytes(rng: &mut impl Rng, field_elements_per_blob: u
     arr
 }
 
-pub fn load_trusted_setup_filename_rust(filepath: &str) -> Result<FsKZGSettings, String> {
+/// Build a fresh (insecure!) single-party “powers-of-τ” setup
+/// and wrap it into `FsKZGSettings`.
+///
+/// * `n` – number of G1 (and blob) points you want, **must be 2^k**.
+/// * `tau` – optional secret; if you pass `None` a new random one is sampled.
+///
+/// Returns: a ready-to-use `FsKZGSettings` whose
+///          `secret_g1.len() == n` and `secret_g2.len() == 65`.
+///
+pub fn generate_kzg_settings(
+    n: usize,
+    tau: Option<FsFr>,
+) -> FsKZGSettings {
+
+    // ---------- sanity checks ------------------------------------------------
+    if !n.is_power_of_two() {
+        panic!("`n` must be a power of two");
+    }
+
+    // ---------- choose τ ------------------------------------------------------
+    let tau = tau.unwrap_or_else(|| {
+        let mut rng = test_rng();
+        let mut bytes = [0u8; 32];
+        rng.fill_bytes(&mut bytes);
+        bytes[0] &= 0x7F;             // force into the lower half (< 2^255)
+        FsFr::from_bytes(&bytes).expect("bytes -> field")
+    });
+
+    // pre-compute successive powers of τ
+    let mut tau_i = FsFr::one();
+    let mut tau_powers = Vec::with_capacity(n.max(65));
+    for _ in 0..n.max(65) {
+        tau_powers.push(tau_i);
+        tau_i = tau_i.mul(&tau);
+    }
+
+    // ---------- monomial SRS --------------------------------------------------
+    // [τ⁰]G, [τ¹]G, …, [τⁿ⁻¹]G   on G1
+    let secret_g1: Vec<FsG1> = tau_powers[..n]
+        .iter()
+        .map(|pow| G1_GENERATOR.mul(pow))
+        .collect();
+
+    // [τ⁰]H … [τ⁶⁴]H  on G2   (65 is what EIP-4844 requires)
+    let secret_g2: Vec<FsG2> = tau_powers[..65]
+        .iter()
+        .map(|pow| G2_GENERATOR.mul(pow))
+        .collect();
+
+    // ---------- FFT settings --------------------------------------------------
+    // max_scale = log₂(n)
+    let max_scale = n.trailing_zeros() as usize;
+    let fs = FsFFTSettings::new(max_scale).unwrap();
+
+    // ---------- wrap it -------------------------------------------------------
+    FsKZGSettings::new(&secret_g1, &secret_g2, n, &fs).unwrap()
+}
+
+pub fn load_trusted_setup_filename_rust_static(filepath: &str) -> Result<FsKZGSettings, String> {
     let mut file = File::open(filepath).map_err(|_| "Unable to open file".to_string())?;
     let mut contents = String::new();
     file.read_to_string(&mut contents)
         .map_err(|_| "Unable to read file".to_string())?;
 
-    let (mut g1_bytes, g2_bytes) = load_trusted_setup_string(&contents)?;
-    // Extend Trusted setup to 8192 bytes, breaks correct verification completely
-    g1_bytes.extend_from_within(..);
+    let (g1_bytes, g2_bytes) = load_trusted_setup_string(&contents)?;
+    // Can extend Trusted setup to 8192 bytes, breaks correct verification completely
+    // g1_bytes.extend_from_within(..);
     load_trusted_setup_rust(g1_bytes.as_slice(), g2_bytes.as_slice())
 }

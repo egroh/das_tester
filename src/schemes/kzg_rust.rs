@@ -1,10 +1,9 @@
-use crate::schemes::eip_4844_var::{blob_to_kzg_commitment_rust, compute_blob_kzg_proof_rust, verify_blob_kzg_proof_rust, BYTES_PER_FIELD_ELEMENT, BYTES_PER_G1, FSFR_PER_PROOF};
-use bincode::{Decode, Encode};
-use kzg::{FFTSettings, Fr, DAS};
-
 use crate::das_executor::DataFraction;
 use crate::network::SizeMetrics;
+use crate::schemes::eip_4844_var::{blob_to_kzg_commitment_rust, compute_blob_kzg_proof_rust, verify_blob_kzg_proof_rust, BYTES_PER_FIELD_ELEMENT, BYTES_PER_G1, FSFR_PER_PROOF};
 use crate::schemes::DASScheme;
+use bincode::{Decode, Encode};
+use kzg::{FFTSettings, Fr, DAS};
 use rust_kzg_blst::types::{
     fft_settings::FsFFTSettings,
     fr::FsFr,
@@ -13,6 +12,7 @@ use rust_kzg_blst::types::{
     ,
 };
 use stir::ark_std::iterable::Iterable;
+
 pub struct KZG4844Rust {}
 impl DASScheme<FsFrShardedBlobs> for KZG4844Rust {
     fn prove(&self, input_data: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings, data_fraction: &DataFraction) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs, Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
@@ -164,7 +164,7 @@ pub fn tensor_expansion(blobs: &Vec<Vec<FsFr>>) -> Vec<Vec<FsFr>> {
         .iter()                              // borrow each row
         .map(|row| {
             // ① natural → bit-reversed
-            let mut row_rev = bit_reversed_vec(row);
+            let row_rev = bit_reversed_vec(row);
 
             // ② compute the missing odds (by value)
             let mut odds = row_fft

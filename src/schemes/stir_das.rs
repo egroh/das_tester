@@ -11,7 +11,6 @@ use stir::{
 
 use crate::network::SizeMetrics;
 use stir::ark_ff::Zero;
-use stir::ldt::{Prover, Verifier};
 use stir::stir::common::Proof as StirProof;
 use stir::stir::prover::StirProver as StirProverType;
 use stir::stir::verifier::StirVerifier as StirVerifierType;
@@ -27,6 +26,18 @@ pub type STIRProofPack = FRIGeneralProofPack<StirProof<F, CurrentMerkleConfig>>;
 type StirProverS = StirProverType<F, CurrentMerkleConfig, CurrentSponge>;
 type StirVerifierS = StirVerifierType<F, CurrentMerkleConfig, CurrentSponge>;
 
+/// Implements a Data Availability Sampling (DAS) scheme based on the STIR protocol.
+///
+/// This scheme follows the same architectural pattern as `FRIScheme` but substitutes the
+/// underlying FRI IOPP with STIR. As detailed in the STIR paper ("STIR: Reed-Solomon
+/// Proximity Testing with Fewer Queries"), STIR is an optimization over FRI that achieves
+/// a better rate by shifting the evaluation domain in each recursive step. This leads to
+/// a lower query complexity and results in smaller overall proof sizes for the same security level.
+///
+/// The core DAS logic for commitment, proof generation, and verification is handled by the
+/// generic `fri_core_prove` and `core_fri_verify` functions, for which documentation can be
+/// found in `fri_das.rs`. This struct simply configures those functions to use the STIR
+/// prover and verifier types.
 pub struct STIRScheme {
     security_level: usize,
     protocol_security_level: usize,

@@ -21,6 +21,8 @@ fn main() {
     nvcc.ccbin(false);
     nvcc.debug(false);
     nvcc.flag(&arch);
+    // Silent unfixable warnings
+    nvcc.cargo_warnings(false);
     nvcc.flag("--std=c++17");
     nvcc.files([
         "./src/cuda/lib.cu",

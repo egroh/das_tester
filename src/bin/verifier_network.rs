@@ -1,5 +1,5 @@
 use clap::Parser;
-use das_tester::das_executor::load_trusted_setup_filename_rust;
+use das_tester::das_executor::load_trusted_setup_filename_rust_static;
 use das_tester::network::{ControlMessage};
 use das_tester::network::{receive_message, send_message, NetworkMessage, VerifierMetrics};
 use das_tester::schemes::eip_4844_var::{compute_challenge, TRUSTED_SETUP_PATH};
@@ -89,7 +89,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Verifier listening on {}", args.address);
 
     set_current_dir(env!("CARGO_MANIFEST_DIR")).unwrap();
-    let ts = load_trusted_setup_filename_rust(TRUSTED_SETUP_PATH)?;
+    let ts = load_trusted_setup_filename_rust_static(TRUSTED_SETUP_PATH)?;
 
     let listener = TcpListener::bind(&args.address).await?;
 

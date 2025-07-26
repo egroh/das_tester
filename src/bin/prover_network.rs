@@ -112,12 +112,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let data_in_n: &[usize] = &[4, 8, 16, 32, 64];
     let data_in_m: &[usize] = &[4096];
     let data_fractions = &[
-        DataFraction::Fractional(0.1),
         DataFraction::Fractional(0.2),
-        DataFraction::Fractional(0.3),
-        DataFraction::Fractional(0.4),
     ];
-    let num_runs: usize = 1;
+    let num_runs: usize = 3;
     let scheme_name = args.scheme.clone();
 
     // This is not particularly fancy, however this is one of the simplest solutions
@@ -125,28 +122,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // get rid of the generic by returning a supertype in the "prove" function
     if scheme_name.eq_ignore_ascii_case("STIRScheme") {
         generate_2d_benchmark_data(
-            STIRSCHEME_FACTORY, num_runs,
-            data_in_m, data_in_n, data_fractions, network_prove_verify, &stream,
+            STIRSCHEME_FACTORY, num_runs, data_in_n,
+            data_in_m, data_fractions, network_prove_verify, &stream,
         );
     } else if scheme_name.eq_ignore_ascii_case("FRIScheme") {
         generate_2d_benchmark_data(
-            FRISCHEME_FACTORY, num_runs,
-            data_in_m, data_in_n, data_fractions,network_prove_verify, &stream,
+            FRISCHEME_FACTORY, num_runs, data_in_n,
+            data_in_m, data_fractions, network_prove_verify, &stream,
         );
     } else if scheme_name.eq_ignore_ascii_case("FRIRowScheme") {
         generate_2d_benchmark_data(
-            FRIROWSCHEME_FACTORY, num_runs,
-            data_in_m, data_in_n, data_fractions,network_prove_verify, &stream,
+            FRIROWSCHEME_FACTORY, num_runs, data_in_n,
+            data_in_m, data_fractions, network_prove_verify, &stream,
         );
     } else if scheme_name.eq_ignore_ascii_case("KZG4844ICICLE") {
         generate_2d_benchmark_data(
-            KZG4844ICICLE_FACTORY, num_runs,
-            data_in_m, data_in_n, data_fractions,network_prove_verify, &stream,
+            KZG4844ICICLE_FACTORY, num_runs, data_in_n,
+            data_in_m, data_fractions, network_prove_verify, &stream,
         );
     } else if scheme_name.eq_ignore_ascii_case("KZG4844Rust") {
         generate_2d_benchmark_data(
-            KZG4844RUST_FACTORY, num_runs,
-            data_in_m, data_in_n, data_fractions,network_prove_verify, &stream,
+            KZG4844RUST_FACTORY, num_runs, data_in_n,
+            data_in_m, data_fractions, network_prove_verify, &stream,
         );
     } else {
         panic!("Invalid DAS scheme: {}", scheme_name);
