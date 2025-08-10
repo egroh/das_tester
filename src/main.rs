@@ -14,6 +14,6 @@ fn main() {
     //bench_testing(|| Box::new(FRIScheme::new()));
     //bench_testing(|| Box::new(FRIRowScheme::new()));
     //bench_testing(|| Box::new(STIRScheme::new()));
-    bench_testing(|| Box::new(KZG4844Rust {}));
-    //bench_testing(|| Box::new(KZG4844ICICLE {}));
+    // bench_testing(|| Box::new(KZG4844Rust {}));
+    bench_testing(|| Box::new(KZG4844ICICLE {}));
 }

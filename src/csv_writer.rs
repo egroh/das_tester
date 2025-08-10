@@ -36,6 +36,23 @@ pub fn write_results_to_csv(
 ) -> Result<(), Box<dyn Error>> {
     let filename = find_existing_valid_filename(base_filename).unwrap_or_else(|| get_next_available_filename(base_filename));
 
+    for (data_in_n, data_in_m, mean, stddev, size_metrics) in sorted_results {
+        write_single_result_to_csv(&filename, algorithm, *data_in_n, *data_in_m, mean, stddev, size_metrics)?;
+    }
+
+    println!("Results successfully written to {}", filename);
+    Ok(())
+}
+
+pub fn write_single_result_to_csv(
+    filename: &str,
+    algorithm: &str,
+    data_in_n: usize,
+    data_in_m: usize,
+    mean: &TimeMetrics,
+    stddev: &TimeMetrics,
+    size_metrics: &SizeMetrics,
+) -> Result<(), Box<dyn Error>> {
     let path = Path::new(&filename);
     let mut file;
 
@@ -48,36 +65,32 @@ pub fn write_results_to_csv(
         writeln!(file, "{}", CSV_HEADER)?;
     }
 
-    // Write each row with timestamp and algorithm name
-    for (data_in_n, data_in_m, mean, stddev, size_metrics) in sorted_results {
-        let timestamp = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
-        writeln!(
-            file,
-            "{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{},{},{},{}",
-            timestamp,
-            algorithm,
-            data_in_n,
-            data_in_m,
-            mean.total_time,
-            stddev.total_time,
-            mean.generation_time,
-            stddev.generation_time,
-            mean.transmission_time,
-            stddev.transmission_time,
-            mean.verification_time,
-            stddev.verification_time,
-            size_metrics.total_size,
-            size_metrics.commit_size,
-            size_metrics.proof_size,
-            size_metrics.sharded_size,
-            size_metrics.fraction_total_size,
-            size_metrics.fraction_commit_size,
-            size_metrics.fraction_proof_size,
-            size_metrics.fraction_sharded_size,
-        )?;
-    }
+    let timestamp = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    writeln!(
+        file,
+        "{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{},{},{},{}",
+        timestamp,
+        algorithm,
+        data_in_n,
+        data_in_m,
+        mean.total_time,
+        stddev.total_time,
+        mean.generation_time,
+        stddev.generation_time,
+        mean.transmission_time,
+        stddev.transmission_time,
+        mean.verification_time,
+        stddev.verification_time,
+        size_metrics.total_size,
+        size_metrics.commit_size,
+        size_metrics.proof_size,
+        size_metrics.sharded_size,
+        size_metrics.fraction_total_size,
+        size_metrics.fraction_commit_size,
+        size_metrics.fraction_proof_size,
+        size_metrics.fraction_sharded_size,
+    )?;
 
-    println!("Results successfully written to {}", filename);
     Ok(())
 }
 

@@ -42,7 +42,7 @@ pub struct VerifierMetrics {
 /// - `verification_time`: Time taken for verification (in seconds).
 /// - `transmission_time`: Time taken for data transmission (in seconds).
 /// - `total_time`: Total time for the complete operation (in seconds).
-#[derive(Encode, Decode, Debug)]
+#[derive(Encode, Decode, Clone, Debug)]
 pub struct TimeMetrics {
     pub generation_time: f64,
     pub verification_time: f64,
@@ -50,7 +50,7 @@ pub struct TimeMetrics {
     pub total_time: f64,
 
 }
-#[derive(Encode, Decode, Debug)]
+#[derive(Encode, Decode, Clone, Debug)]
 pub struct SizeMetrics {
     /// Total size of the full DAS scheme proof (commit_size + proof_size + sharded_size).
     pub total_size: usize,

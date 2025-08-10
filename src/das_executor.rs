@@ -13,7 +13,7 @@ use crate::schemes::DASScheme;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
 
-use crate::csv_writer::write_results_to_csv;
+use crate::csv_writer::{write_results_to_csv, write_single_result_to_csv};
 use crate::network::{Metrics, SizeMetrics, TimeMetrics};
 use kzg::{FFTSettings, Fr, G1Mul, G2Mul, KZGSettings};
 use rayon::iter::IntoParallelRefIterator;
@@ -249,7 +249,18 @@ where
                             runs_metrics.push(metrics.time);
                         }
                         let (mean_metrics, stddev_metrics) = calculate_statistics(&*runs_metrics);
-                        results.lock().unwrap().push((block_n, block_m, mean_metrics, stddev_metrics, size_metrics.unwrap()));
+                    results.lock().unwrap().push((block_n, block_m, mean_metrics.clone(), stddev_metrics.clone(), size_metrics.clone().unwrap()));
+
+                    let algorithm_name = das_scheme.name();
+                    write_single_result_to_csv(
+                        "benchmark_0.csv",
+                        algorithm_name,
+                        block_n,
+                        block_m,
+                        &mean_metrics,
+                        &stddev_metrics,
+                        &size_metrics.unwrap(),
+                    ).expect("Failed to write single result to CSV");
                     }
                 }
             });
@@ -258,20 +269,15 @@ where
     let mut sorted_results = Arc::try_unwrap(results).unwrap().into_inner().unwrap();
     sorted_results.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
-    let algorithm_name = das_scheme_factory().name();
-    // Write results to CSV
-    write_results_to_csv("benchmark", algorithm_name, &sorted_results)
-        .expect("Failed to write CSV");
-
     sorted_results
 }
 
 pub fn bench_testing<D: Send + Sync>(das_scheme_factory: fn() -> Box<dyn DASScheme<D>>) {
     let repetition_number: usize = 1;
-    let block_m_list = [2048];
-    let block_n_list = [2];
+    let block_m_list = [1024];
+    let block_n_list = [4];
     let data_fraction = [
-        DataFraction::Fractional(1.0)];
+        DataFraction::Fractional(0.1)];
 
     let _ = generate_2d_benchmark_data(
         das_scheme_factory,

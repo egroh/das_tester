@@ -44,6 +44,9 @@ impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
         let n_rows = input_data.len();
         let m_points = input_data[0].len();
 
+        assert!(n_rows > 1);
+        assert!(m_points > 1);
+
         // assert_eq!(d_in.len() * SCALAR_LIMBS, N_ROWS * blobs[0].len() / 4);
 
         let srs: Vec<Point> = ts.secret_g1.iter().map(|point| {
