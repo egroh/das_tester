@@ -1,0 +1,21 @@
+{
+  "name": "@crate-crypto/node-eth-kzg-darwin-x64",
+  "version": "0.0.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "main": "node-eth-kzg.darwin-x64.node",
+  "files": [
+    "node-eth-kzg.darwin-x64.node"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">= 10"
+  }
+}

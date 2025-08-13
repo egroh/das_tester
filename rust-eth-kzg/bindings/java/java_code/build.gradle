@@ -1,0 +1,121 @@
+plugins {
+    id 'java-library'
+    id "java-test-fixtures"
+    id "me.champeau.jmh" version "0.7.0"
+    id "com.diffplug.spotless" version "6.17.0"
+    id 'maven-publish'
+    id 'org.jreleaser' version '1.12.0'
+}
+
+group = 'io.github.crate-crypto'
+version = '0.8.0' // x-release-please-version
+
+
+java {
+  withJavadocJar()
+  withSourcesJar()
+}
+
+repositories {
+    mavenCentral()
+}
+
+if (hasProperty('buildScan')) {
+    buildScan {
+        termsOfServiceUrl = 'https://gradle.com/terms-of-service'
+        termsOfServiceAgree = 'yes'
+    }
+}
+
+dependencies {
+    testImplementation platform('org.junit:junit-bom:5.10.0')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+
+    def jacksonVersion = "2.14.2"
+
+    testFixturesImplementation("org.apache.tuweni:tuweni-units:2.3.1")
+    testFixturesImplementation("com.fasterxml.jackson.core:jackson-databind:${jacksonVersion}")
+    testFixturesImplementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:${jacksonVersion}")
+}
+
+test {
+    useJUnitPlatform()
+    dependsOn cleanTest
+    testLogging.showStandardStreams = true
+}
+        
+publishing {
+  publications {
+    maven(MavenPublication) {
+      from components.java
+
+      pom {
+        name = 'Rust Eth KZG Library'
+        description = 'A library for working with the Data Availability Sampling scheme used in Ethereum'
+        url = 'https://github.com/crate-crypto/rust-eth-kzg'
+        licenses {
+          license {
+            name = 'The Apache License, Version 2.0'
+            url = 'http://www.apache.org/licenses/LICENSE-2.0.txt'
+          }
+        }
+        developers {
+          developer {
+            id = 'kevthedev'
+            name = 'Kevaundray Wedderburn'
+            email = 'kev@the.dev'
+          }
+        }
+        scm {
+          connection = 'scm:git:git://github.com/crate-crypto/rust-eth-kzg.git'
+          developerConnection = 'scm:git:ssh://github.com:crate-crypto/rust-eth-kzg.git'
+          url = 'https://github.com/crate-crypto/rust-eth-kzg'
+        }
+      }
+    }
+  }
+
+  repositories {
+    maven {
+      url = layout.buildDirectory.dir('staging-deploy')
+    }
+  }
+}
+        
+jreleaser {
+  // Jreleaser will look for .git and its at the top level repository
+  gitRootSearch = true
+  release {
+    // Skip releases as this is handled by release-please
+    github {
+      skipRelease = true
+    }
+  }
+  signing {
+    active = 'ALWAYS'
+    armored = true
+  }
+  deploy {
+    maven {
+      mavenCentral {
+        sonatype {
+          active = 'ALWAYS'
+          url = 'https://central.sonatype.com/api/v1/publisher'
+          stagingRepository('build/staging-deploy')
+        }
+      }
+    }
+  }
+}
+
+// JReleaser does not create this directory, so we manually create it 
+// ourselves.
+tasks.register('createJReleaserOutputDir') {
+  doLast {
+    mkdir 'build/jreleaser'
+  }
+}
+
+tasks.named('jreleaserFullRelease') {
+  dependsOn 'createJReleaserOutputDir'
+}

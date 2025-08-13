@@ -1,0 +1,19 @@
+[package]
+name = "ekzg-serialization"
+authors.workspace = true
+description = "This crate provides serialization utility methods for EIP4844 and EIP7594"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+bls12_381 = { workspace = true }
+hex = { workspace = true }
+
+[dev-dependencies]
+rand = { workspace = true }
+
+[lints]
+workspace = true

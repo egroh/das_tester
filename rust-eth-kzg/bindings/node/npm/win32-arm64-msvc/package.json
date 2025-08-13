@@ -1,0 +1,21 @@
+{
+  "name": "@crate-crypto/node-eth-kzg-win32-arm64-msvc",
+  "version": "0.2.1",
+  "publishConfig": {
+    "access": "public"
+  },
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "main": "node-eth-kzg.win32-arm64-msvc.node",
+  "files": [
+    "node-eth-kzg.win32-arm64-msvc.node"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">= 10"
+  }
+}
