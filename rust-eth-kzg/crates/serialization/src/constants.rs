@@ -16,7 +16,7 @@ pub const BYTES_PER_FIELD_ELEMENT: usize = 32;
 /// Note: This value must be a power of two between 1 and 64. The greatest value is 64 because there
 /// are only 65 G2 points in the trusted setup. Technically, it's still feasible to have a cell with
 /// more points, say 128, but it will require two proofs per cell.
-pub const FIELD_ELEMENTS_PER_CELL: usize = 64;
+pub const FIELD_ELEMENTS_PER_CELL: usize = 16;
 
 /// The number of field elements needed to represent a blob.
 ///
@@ -35,7 +35,7 @@ pub const BYTES_PER_CELL: usize = FIELD_ELEMENTS_PER_CELL * BYTES_PER_FIELD_ELEM
 ///
 /// Note: Modifying this will change the number of proofs produced,
 /// proof generation time and the rate of the reed-solomon code.
-pub const EXPANSION_FACTOR: usize = 2;
+pub const EXPANSION_FACTOR: usize = 4;
 
 /// The number of field elements needed to represent an extended blob.
 pub const FIELD_ELEMENTS_PER_EXT_BLOB: usize = EXPANSION_FACTOR * FIELD_ELEMENTS_PER_BLOB;
@@ -63,3 +63,8 @@ pub const BYTES_PER_COMMITMENT: usize = BYTES_PER_G1_POINT;
 ///
 /// This is based off of heuristics.
 pub const RECOMMENDED_PRECOMP_WIDTH: usize = 8;
+
+/// The number of bytes needed to represent a KZG proof.
+///
+/// Note: proofs are G1 elements.
+pub const BYTES_PER_PROOF: usize = BYTES_PER_G1_POINT;

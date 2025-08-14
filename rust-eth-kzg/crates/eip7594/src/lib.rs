@@ -8,6 +8,7 @@ mod verifier;
 // Exported types
 //
 pub use bls12_381::fixed_base_msm::UsePrecomp;
+pub use bls12_381::Scalar;
 pub use errors::Error;
 pub use serialization::{constants, types::*};
 /// TrustedSetup contains the Structured Reference String(SRS)
