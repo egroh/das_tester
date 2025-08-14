@@ -1,5 +1,6 @@
 use crate::das_executor::DataFraction;
 use crate::network::SizeMetrics;
+use crate::schemes::kzg_eth::{KZG7594Eth, KZG7594EthProofPack};
 use crate::schemes::fri_das::{FRIProofPack, FRIScheme};
 use crate::schemes::fri_row_das::{FRIAggregatedProofPack, FRIRowScheme};
 use crate::schemes::kzg_icicle::KZG4844ICICLE;
@@ -9,6 +10,7 @@ use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::g1::FsG1;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
 
+mod kzg_eth;
 pub mod eip_4844_var;
 pub mod fri_das;
 pub mod fri_row_das;
@@ -26,6 +28,9 @@ pub static KZG4844ICICLE_FACTORY: fn() -> Box<dyn DASScheme<FsFrShardedBlobs>> =
     || Box::new(KZG4844ICICLE {});
 pub static KZG4844RUST_FACTORY: fn() -> Box<dyn DASScheme<FsFrShardedBlobs>> =
     || Box::new(KZG4844Rust {});
+
+pub static KZG7594ETH_FACTORY: fn() -> Box<dyn DASScheme<KZG7594EthProofPack>> =
+    || Box::new(KZG7594Eth {});
 
 pub trait DASScheme<ShardedData>: Send + Sync {
     fn prove(

@@ -7,6 +7,7 @@ edition = "2021"
 rust_kzg_blst = { git = "https://github.com/grandinetech/rust-kzg.git", package = "rust-kzg-blst", features = [], rev = "47ad5ffb088db671922ec3e56b752ecde6d3b755"}
 kzg = { git = "https://github.com/grandinetech/rust-kzg.git", package = "kzg", features = ["rand"], rev = "47ad5ffb088db671922ec3e56b752ecde6d3b755"}
 fast_danksharding = { path = "fast-danksharding/fast-danksharding", package="fast-danksharding"}
+rust_eth_kzg = { path = "rust-eth-kzg/crates/eip7594", features = ["tracing"]}
 stir = { path = "stir", package="stir"}
 criterion = "0.5.1"
 rand = "0.9.0"

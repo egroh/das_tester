@@ -3,7 +3,7 @@ use das_tester::das_executor::load_trusted_setup_filename_rust_static;
 use das_tester::network::{ControlMessage};
 use das_tester::network::{receive_message, send_message, NetworkMessage, VerifierMetrics};
 use das_tester::schemes::eip_4844_var::{compute_challenge, TRUSTED_SETUP_PATH};
-use das_tester::schemes::{DASScheme, FRIROWSCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, STIRSCHEME_FACTORY};
+use das_tester::schemes::{DASScheme, FRIROWSCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, KZG7594ETH_FACTORY, STIRSCHEME_FACTORY};
 use std::env::set_current_dir;
 use std::process::exit;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -123,6 +123,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             } else if scheme_name.eq_ignore_ascii_case("KZG4844Rust") {
                 if let Err(e) = handle_connection(stream, ts, KZG4844RUST_FACTORY).await {
+                    eprintln!("Error handling connection: {}", e);
+                }
+            } else if scheme_name.eq_ignore_ascii_case("KZG7594Eth") {
+                if let Err(e) = handle_connection(stream, ts, KZG7594ETH_FACTORY).await {
                     eprintln!("Error handling connection: {}", e);
                 }
             } else {

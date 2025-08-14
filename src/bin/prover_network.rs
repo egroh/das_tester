@@ -5,7 +5,7 @@ use das_tester::network::ControlMessage::ShutdownVerifier;
 use das_tester::network::NetworkMessage::ControlMessage;
 use das_tester::network::{receive_message, send_message, Metrics, NetworkMessage, ProofPackage, TimeMetrics};
 use das_tester::schemes::eip_4844_var::compute_challenge;
-use das_tester::schemes::{DASScheme, FRIROWSCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, STIRSCHEME_FACTORY};
+use das_tester::schemes::{DASScheme, FRIROWSCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, KZG7594ETH_FACTORY, STIRSCHEME_FACTORY};
 use kzg::G1;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
@@ -143,6 +143,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     } else if scheme_name.eq_ignore_ascii_case("KZG4844Rust") {
         generate_2d_benchmark_data(
             KZG4844RUST_FACTORY, num_runs, data_in_n,
+            data_in_m, data_fractions, network_prove_verify, &stream,
+        );
+    } else if scheme_name.eq_ignore_ascii_case("KZG7594Eth") {
+        generate_2d_benchmark_data(
+            KZG7594ETH_FACTORY, num_runs, data_in_n,
             data_in_m, data_fractions, network_prove_verify, &stream,
         );
     } else {
