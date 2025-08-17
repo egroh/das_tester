@@ -7,9 +7,9 @@ use crate::network::{SizeMetrics, TimeMetrics};
 
 /// The expected CSV header format.
 /// If no file with this header exists, a new numbered file will be created.
-const CSV_HEADER: &str = "timestamp,algorithm,data_in_n,data_in_m,mean_total_time,\
-stddev_total_time,mean_generation_time,stddev_generation_time,mean_transmission_time,\
-stddev_transmission_time,mean_verification_time,stddev_verification_time,\
+const CSV_HEADER: &str = "timestamp,algorithm,data_in_n,data_in_m,total_time,\
+generation_time_avg,generation_time_stdev,transmission_time,\
+verification_time_avg,verification_time_stdev,\
 total_size,commit_size,proof_size,sharded_size,\
 fraction_total_size,fraction_commit_size,fraction_proof_size,fraction_sharded_size";
 
@@ -32,12 +32,12 @@ fraction_total_size,fraction_commit_size,fraction_proof_size,fraction_sharded_si
 pub fn write_results_to_csv(
     base_filename: &str,
     algorithm: &str,
-    sorted_results: &Vec<(usize, usize, TimeMetrics, TimeMetrics, SizeMetrics)>,
+    sorted_results: &Vec<(usize, usize, TimeMetrics, SizeMetrics)>,
 ) -> Result<(), Box<dyn Error>> {
     let filename = find_existing_valid_filename(base_filename).unwrap_or_else(|| get_next_available_filename(base_filename));
 
-    for (data_in_n, data_in_m, mean, stddev, size_metrics) in sorted_results {
-        write_single_result_to_csv(&filename, algorithm, *data_in_n, *data_in_m, mean, stddev, size_metrics)?;
+    for (data_in_n, data_in_m, time_metrics, size_metrics) in sorted_results {
+        write_single_result_to_csv(&filename, algorithm, *data_in_n, *data_in_m, time_metrics, size_metrics)?;
     }
 
     println!("Results successfully written to {}", filename);
@@ -49,8 +49,7 @@ pub fn write_single_result_to_csv(
     algorithm: &str,
     data_in_n: usize,
     data_in_m: usize,
-    mean: &TimeMetrics,
-    stddev: &TimeMetrics,
+    time_metrics: &TimeMetrics,
     size_metrics: &SizeMetrics,
 ) -> Result<(), Box<dyn Error>> {
     let path = Path::new(&filename);
@@ -68,19 +67,17 @@ pub fn write_single_result_to_csv(
     let timestamp = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
     writeln!(
         file,
-        "{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{},{},{},{}",
+        "{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{},{},{},{}",
         timestamp,
         algorithm,
         data_in_n,
         data_in_m,
-        mean.total_time,
-        stddev.total_time,
-        mean.generation_time,
-        stddev.generation_time,
-        mean.transmission_time,
-        stddev.transmission_time,
-        mean.verification_time,
-        stddev.verification_time,
+        time_metrics.total_time,
+        time_metrics.generation_time_avg,
+        time_metrics.generation_time_stdev,
+        time_metrics.transmission_time,
+        time_metrics.verification_time_avg,
+        time_metrics.verification_time_stdev,
         size_metrics.total_size,
         size_metrics.commit_size,
         size_metrics.proof_size,

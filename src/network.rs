@@ -29,6 +29,8 @@ pub enum ControlMessage {
 #[derive(Encode, Decode, Debug)]
 pub struct VerifierMetrics {
     pub verification_time: f64,
+    pub verification_time_avg: f64,
+    pub verification_time_stdev: f64,
     pub receive_time: u128,
     pub verified: bool,
 }
@@ -45,7 +47,11 @@ pub struct VerifierMetrics {
 #[derive(Encode, Decode, Clone, Debug)]
 pub struct TimeMetrics {
     pub generation_time: f64,
+    pub generation_time_avg: f64,
+    pub generation_time_stdev: f64,
     pub verification_time: f64,
+    pub verification_time_avg: f64,
+    pub verification_time_stdev: f64,
     pub transmission_time: f64,
     pub total_time: f64,
 

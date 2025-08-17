@@ -3,9 +3,14 @@ use clap::Parser;
 use das_tester::das_executor::{generate_2d_benchmark_data, DataFraction};
 use das_tester::network::ControlMessage::ShutdownVerifier;
 use das_tester::network::NetworkMessage::ControlMessage;
-use das_tester::network::{receive_message, send_message, Metrics, NetworkMessage, ProofPackage, TimeMetrics};
+use das_tester::network::{
+    receive_message, send_message, Metrics, NetworkMessage, ProofPackage, TimeMetrics,
+};
 use das_tester::schemes::eip_4844_var::compute_challenge;
-use das_tester::schemes::{DASScheme, FRIROWSCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY, KZG7594ETH_FACTORY, STIRSCHEME_FACTORY};
+use das_tester::schemes::{
+    DASScheme, FRIROWSCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY,
+    KZG7594ETH_FACTORY, STIRSCHEME_FACTORY,
+};
 use kzg::G1;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
@@ -13,6 +18,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpStream;
 use tokio::runtime::Runtime;
+
+fn calculate_stats(times: &[f64]) -> (f64, f64) {
+    let mean = times.iter().sum::<f64>() / times.len() as f64;
+    let std_dev =
+        (times.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / times.len() as f64).sqrt();
+    (mean, std_dev)
+}
 
 #[derive(Parser)]
 struct Args {
@@ -29,18 +41,40 @@ fn network_prove_verify<D: Encode + Decode<()>>(
     ts: &FsKZGSettings,
     stream: &Arc<Mutex<TcpStream>>,
     data_fraction: &DataFraction,
+    internal_reps: usize,
 ) -> (Metrics, bool) {
     let start_total = Instant::now();
-    let start_gen = Instant::now();
+    let mut generation_times = Vec::with_capacity(internal_reps);
+    let (
+        commitments,
+        proofs,
+        sharded_data,
+        fraction_commitments,
+        fraction_proofs,
+        fraction_sharded_data,
+    ) = das_scheme.prove(&blobs, &compute_challenge, &ts, &data_fraction);
 
-    let (commitments, proofs, sharded_data, fraction_commitments, fraction_proofs, fraction_sharded_data) = das_scheme.prove(&blobs, &compute_challenge, &ts, &data_fraction);
-    let generation_time = start_gen.elapsed().as_secs_f64();
+    for _ in 0..internal_reps {
+        let start_gen = Instant::now();
+        das_scheme.prove(&blobs, &compute_challenge, &ts, &data_fraction);
+        generation_times.push(start_gen.elapsed().as_secs_f64());
+    }
 
-    let size_metrics = das_scheme.size_metrics(&commitments, &proofs, &sharded_data, &fraction_commitments, &fraction_proofs, &fraction_sharded_data);
+    let (generation_time_avg, generation_time_stdev) = calculate_stats(&generation_times);
+
+    let size_metrics = das_scheme.size_metrics(
+        &commitments,
+        &proofs,
+        &sharded_data,
+        &fraction_commitments,
+        &fraction_proofs,
+        &fraction_sharded_data,
+    );
 
     let package = ProofPackage {
         blobs: bincode::encode_to_vec(&fraction_sharded_data, config::standard()).unwrap(),
-        commitments: fraction_commitments.clone()
+        commitments: fraction_commitments
+            .clone()
             .into_iter()
             .map(|fs_g1| fs_g1.to_bytes())
             .collect(),
@@ -50,46 +84,51 @@ fn network_prove_verify<D: Encode + Decode<()>>(
             .collect(),
     };
 
-
     let mut stream = stream.lock().unwrap();
 
     // Create a Tokio runtime for executing the async operations in a blocking context
     let rt = Runtime::new().unwrap();
 
     // Record the send timestamp
-    let send_time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
+    let send_time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
 
     // Send proof package to verifier
     // Block on the async send_message and receive_message
-    let send_result = rt.block_on(async {
-        send_message(&mut stream, NetworkMessage::ProofPackage(package)).await
-    });
+    let send_result = rt
+        .block_on(async { send_message(&mut stream, NetworkMessage::ProofPackage(package)).await });
 
     if send_result.is_err() {
-        eprintln!("Error sending proof package to verifier {}", send_result.unwrap_err());
+        eprintln!(
+            "Error sending proof package to verifier {}",
+            send_result.unwrap_err()
+        );
         panic!("Sending error, aborting");
     }
 
     // Receive metrics from verifier
-    let verifier_metrics_result = rt.block_on(async {
-        receive_message(&mut stream).await
-    });
+    let verifier_metrics_result = rt.block_on(async { receive_message(&mut stream).await });
 
     match verifier_metrics_result {
         Ok(NetworkMessage::VerifierMetrics(verifier_metrics)) => {
             // Calculate transmission time
             let transmission_time = (verifier_metrics.receive_time - send_time) as f64 / 1000.0; // Convert to seconds
 
-            let metrics =
-                Metrics {
-                    time: TimeMetrics {
-                        generation_time,
-                        verification_time: verifier_metrics.verification_time,
-                        total_time: start_total.elapsed().as_secs_f64(),
-                        transmission_time,
-                    },
-                    size: size_metrics,
-                };
+            let metrics = Metrics {
+                time: TimeMetrics {
+                    generation_time: generation_time_avg,
+                    generation_time_avg,
+                    generation_time_stdev,
+                    verification_time: verifier_metrics.verification_time,
+                    verification_time_avg: verifier_metrics.verification_time_avg,
+                    verification_time_stdev: verifier_metrics.verification_time_stdev,
+                    total_time: start_total.elapsed().as_secs_f64(),
+                    transmission_time,
+                },
+                size: size_metrics,
+            };
 
             println!("Run complete: {:#?}", &metrics);
             (metrics, verifier_metrics.verified)
@@ -100,7 +139,7 @@ fn network_prove_verify<D: Encode + Decode<()>>(
     }
 }
 
-
+const INTERNAL_REPS: usize = 100;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
@@ -109,12 +148,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let stream = Arc::new(Mutex::new(TcpStream::connect(&args.address).await?));
     println!("Connected, starting benchmark");
 
-    let data_in_n: &[usize] = &[4, 8, 16, 32, 64];
-    let data_in_m: &[usize] = &[4096];
-    let data_fractions = &[
-        DataFraction::Fractional(0.2),
-    ];
-    let num_runs: usize = 3;
+    let data_in_n: &[usize] = &[1];
+    let data_in_m: &[usize] = &[512, 1024, 2048, 4096, 8192, 16384, 32768];
+    let data_fractions = &[DataFraction::Fixed(768)];
+
+    let num_runs: usize = 1;
+    let internal_reps: usize = INTERNAL_REPS;
     let scheme_name = args.scheme.clone();
 
     // This is not particularly fancy, however this is one of the simplest solutions
@@ -122,41 +161,80 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // get rid of the generic by returning a supertype in the "prove" function
     if scheme_name.eq_ignore_ascii_case("STIRScheme") {
         generate_2d_benchmark_data(
-            STIRSCHEME_FACTORY, num_runs, data_in_n,
-            data_in_m, data_fractions, network_prove_verify, &stream,
+            STIRSCHEME_FACTORY,
+            num_runs,
+            internal_reps,
+            data_in_n,
+            data_in_m,
+            data_fractions,
+            network_prove_verify,
+            &stream,
         );
     } else if scheme_name.eq_ignore_ascii_case("FRIScheme") {
         generate_2d_benchmark_data(
-            FRISCHEME_FACTORY, num_runs, data_in_n,
-            data_in_m, data_fractions, network_prove_verify, &stream,
+            FRISCHEME_FACTORY,
+            num_runs,
+            internal_reps,
+            data_in_n,
+            data_in_m,
+            data_fractions,
+            network_prove_verify,
+            &stream,
         );
     } else if scheme_name.eq_ignore_ascii_case("FRIRowScheme") {
         generate_2d_benchmark_data(
-            FRIROWSCHEME_FACTORY, num_runs, data_in_n,
-            data_in_m, data_fractions, network_prove_verify, &stream,
+            FRIROWSCHEME_FACTORY,
+            num_runs,
+            internal_reps,
+            data_in_n,
+            data_in_m,
+            data_fractions,
+            network_prove_verify,
+            &stream,
         );
     } else if scheme_name.eq_ignore_ascii_case("KZG4844ICICLE") {
         generate_2d_benchmark_data(
-            KZG4844ICICLE_FACTORY, num_runs, data_in_n,
-            data_in_m, data_fractions, network_prove_verify, &stream,
+            KZG4844ICICLE_FACTORY,
+            num_runs,
+            internal_reps,
+            data_in_n,
+            data_in_m,
+            data_fractions,
+            network_prove_verify,
+            &stream,
         );
     } else if scheme_name.eq_ignore_ascii_case("KZG4844Rust") {
         generate_2d_benchmark_data(
-            KZG4844RUST_FACTORY, num_runs, data_in_n,
-            data_in_m, data_fractions, network_prove_verify, &stream,
+            KZG4844RUST_FACTORY,
+            num_runs,
+            internal_reps,
+            data_in_n,
+            data_in_m,
+            data_fractions,
+            network_prove_verify,
+            &stream,
         );
     } else if scheme_name.eq_ignore_ascii_case("KZG7594Eth") {
         generate_2d_benchmark_data(
-            KZG7594ETH_FACTORY, num_runs, data_in_n,
-            data_in_m, data_fractions, network_prove_verify, &stream,
+            KZG7594ETH_FACTORY,
+            num_runs,
+            internal_reps,
+            data_in_n,
+            data_in_m,
+            data_fractions,
+            network_prove_verify,
+            &stream,
         );
     } else {
         panic!("Invalid DAS scheme: {}", scheme_name);
     }
 
-
     // Shutdown verifier
-    send_message(&mut *stream.lock().unwrap(), ControlMessage(ShutdownVerifier)).await?;
+    send_message(
+        &mut *stream.lock().unwrap(),
+        ControlMessage(ShutdownVerifier),
+    )
+    .await?;
     println!("[Prover] send control message to verifier, exiting.");
 
     Ok(())

@@ -1,9 +1,9 @@
 use rand::Rng;
-use stir::ark_std::rand::RngCore;
 use std::env::set_current_dir;
 use std::fs::File;
 use std::io::Read;
 use std::time::Instant;
+use stir::ark_std::rand::RngCore;
 
 use crate::schemes::eip_4844_var::{
     bytes_to_blob, compute_challenge, load_trusted_setup_rust, load_trusted_setup_string,
@@ -86,44 +86,11 @@ pub(crate) fn generate_blobs(
 /// Two `Metrics` structures:
 /// - One containing the mean values for each field.
 /// - Another containing the standard deviation values for each field.
-pub fn calculate_statistics(metrics: &[TimeMetrics]) -> (TimeMetrics, TimeMetrics) {
-    let len = metrics.len() as f64;
-
-    let mean = TimeMetrics {
-        generation_time: metrics.iter().map(|m| m.generation_time).sum::<f64>() / len,
-        verification_time: metrics.iter().map(|m| m.verification_time).sum::<f64>() / len,
-        transmission_time: metrics.iter().map(|m| m.transmission_time).sum::<f64>() / len,
-        total_time: metrics.iter().map(|m| m.total_time).sum::<f64>() / len,
-    };
-
-    let stddev = TimeMetrics {
-        generation_time: (metrics
-            .iter()
-            .map(|m| (m.generation_time - mean.generation_time).powi(2))
-            .sum::<f64>()
-            / len)
-            .sqrt(),
-        verification_time: (metrics
-            .iter()
-            .map(|m| (m.verification_time - mean.verification_time).powi(2))
-            .sum::<f64>()
-            / len)
-            .sqrt(),
-        transmission_time: (metrics
-            .iter()
-            .map(|m| (m.transmission_time - mean.transmission_time).powi(2))
-            .sum::<f64>()
-            / len)
-            .sqrt(),
-        total_time: (metrics
-            .iter()
-            .map(|m| (m.total_time - mean.total_time).powi(2))
-            .sum::<f64>()
-            / len)
-            .sqrt(),
-    };
-
-    (mean, stddev)
+fn calculate_stats(times: &[f64]) -> (f64, f64) {
+    let mean = times.iter().sum::<f64>() / times.len() as f64;
+    let std_dev =
+        (times.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / times.len() as f64).sqrt();
+    (mean, std_dev)
 }
 
 /// A functional for performing the proving and verification process.
@@ -143,8 +110,11 @@ fn perform_proving_and_verification<D>(
     ts: &FsKZGSettings,
     _: &(),
     data_fraction: &DataFraction,
+    internal_reps: usize,
 ) -> (Metrics, bool) {
-    let start_generation = Instant::now();
+    let mut generation_times = Vec::with_capacity(internal_reps);
+    let mut verification_times = Vec::with_capacity(internal_reps);
+
     let (
         commitments,
         proofs,
@@ -153,7 +123,14 @@ fn perform_proving_and_verification<D>(
         fraction_proofs,
         fraction_sharded_data,
     ) = das_scheme.prove(&blobs, &compute_challenge, &ts, data_fraction);
-    let generation_time = start_generation.elapsed().as_secs_f64();
+
+    for _ in 0..internal_reps {
+        let start_generation = Instant::now();
+        das_scheme.prove(&blobs, &compute_challenge, &ts, data_fraction);
+        generation_times.push(start_generation.elapsed().as_secs_f64());
+    }
+
+    let (generation_time_avg, generation_time_stdev) = calculate_stats(&generation_times);
 
     let size_metrics = das_scheme.size_metrics(
         &commitments,
@@ -164,23 +141,32 @@ fn perform_proving_and_verification<D>(
         &fraction_sharded_data,
     );
 
-    let start_verification = Instant::now();
-    let verified = das_scheme.verify(
-        fraction_commitments,
-        fraction_proofs,
-        &fraction_sharded_data,
-        &compute_challenge,
-        ts,
-    );
-    let verification_time = start_verification.elapsed().as_secs_f64();
+    let mut verified = false;
+    for _ in 0..internal_reps {
+        let start_verification = Instant::now();
+        verified = das_scheme.verify(
+            fraction_commitments.clone(),
+            fraction_proofs.clone(),
+            &fraction_sharded_data,
+            &compute_challenge,
+            ts,
+        );
+        verification_times.push(start_verification.elapsed().as_secs_f64());
+    }
 
-    let total_time = generation_time + verification_time;
+    let (verification_time_avg, verification_time_stdev) = calculate_stats(&verification_times);
+
+    let total_time = generation_time_avg + verification_time_avg;
 
     (
         Metrics {
             time: TimeMetrics {
-                generation_time,
-                verification_time,
+                generation_time: generation_time_avg,
+                generation_time_avg,
+                generation_time_stdev,
+                verification_time: verification_time_avg,
+                verification_time_avg,
+                verification_time_stdev,
                 transmission_time: 0.0, // In this case there is no transmission time.
                 total_time,
             },
@@ -205,14 +191,22 @@ fn perform_proving_and_verification<D>(
 pub fn generate_2d_benchmark_data<F, D, A>(
     das_scheme_factory: fn() -> Box<dyn DASScheme<D>>,
     num_runs: usize,
+    internal_reps: usize,
     block_n_list: &[usize],
     block_m_list: &[usize],
     data_fraction: &[DataFraction],
     prove_verify: F,
     auxiliary_data: &A,
-) -> Vec<(usize, usize, TimeMetrics, TimeMetrics, SizeMetrics)>
+) -> Vec<(usize, usize, TimeMetrics, SizeMetrics)>
 where
-    F: Fn(&dyn DASScheme<D>, &Vec<Vec<FsFr>>, &FsKZGSettings, &A, &DataFraction) -> (Metrics, bool)
+    F: Fn(
+            &dyn DASScheme<D>,
+            &Vec<Vec<FsFr>>,
+            &FsKZGSettings,
+            &A,
+            &DataFraction,
+            usize,
+        ) -> (Metrics, bool)
         + Send
         + Sync,
     A: Send + Sync,
@@ -239,7 +233,7 @@ where
                         for _ in 0..num_runs {
                             let blobs = generate_blobs(block_n, block_m, &mut rng);
 
-                            let (metrics, verified) = prove_verify(&*das_scheme, &blobs, &ts, &auxiliary_data, data_fraction);
+                            let (metrics, verified) = prove_verify(&*das_scheme, &blobs, &ts, &auxiliary_data, data_fraction, internal_reps);
 
                             println!(
                                 "nRows: {}, mCols: {}, Generation Time: {:.6}s, Verification Time: {:.6}s, Total Time: {:.6}s, Verified: {verified}, Total Proof Commit: {}B",
@@ -248,19 +242,19 @@ where
                             size_metrics = Some(metrics.size);
                             runs_metrics.push(metrics.time);
                         }
-                        let (mean_metrics, stddev_metrics) = calculate_statistics(&*runs_metrics);
-                    results.lock().unwrap().push((block_n, block_m, mean_metrics.clone(), stddev_metrics.clone(), size_metrics.clone().unwrap()));
+                        // The metrics are already calculated in the prove_verify function
+                        let time_metrics = runs_metrics.get(0).unwrap().clone();
+                        results.lock().unwrap().push((block_n, block_m, time_metrics.clone(), size_metrics.clone().unwrap()));
 
-                    let algorithm_name = das_scheme.name();
-                    write_single_result_to_csv(
-                        "benchmark_0.csv",
-                        algorithm_name,
-                        block_n,
-                        block_m,
-                        &mean_metrics,
-                        &stddev_metrics,
-                        &size_metrics.unwrap(),
-                    ).expect("Failed to write single result to CSV");
+                        let algorithm_name = das_scheme.name();
+                        write_single_result_to_csv(
+                            "benchmark_0.csv",
+                            algorithm_name,
+                            block_n,
+                            block_m,
+                            &time_metrics,
+                            &size_metrics.unwrap(),
+                        ).expect("Failed to write single result to CSV");
                     }
                 }
             });
@@ -274,17 +268,18 @@ where
 
 pub fn bench_testing<D: Send + Sync>(das_scheme_factory: fn() -> Box<dyn DASScheme<D>>) {
     let repetition_number: usize = 1;
-    let block_m_list = [1024];
-    let block_n_list = [4];
-    let data_fraction = [
-        DataFraction::Fractional(0.1)];
+    let internal_reps: usize = 100;
+    let data_in_n: &[usize] = &[1];
+    let data_in_m: &[usize] = &[512, 1024, 2048, 4096, 8192, 16384, 32768];
+    let data_fractions = [DataFraction::Fixed(768)];
 
     let _ = generate_2d_benchmark_data(
         das_scheme_factory,
         repetition_number,
-        &block_n_list,
-        &block_m_list,
-        &data_fraction,
+        internal_reps,
+        &data_in_n,
+        &data_in_m,
+        &data_fractions,
         perform_proving_and_verification,
         &(),
     );
@@ -313,11 +308,7 @@ pub fn generate_random_blob_bytes(rng: &mut impl Rng, field_elements_per_blob: u
 /// Returns: a ready-to-use `FsKZGSettings` whose
 ///          `secret_g1.len() == n` and `secret_g2.len() == 65`.
 ///
-pub fn generate_kzg_settings(
-    n: usize,
-    tau: Option<FsFr>,
-) -> FsKZGSettings {
-
+pub fn generate_kzg_settings(n: usize, tau: Option<FsFr>) -> FsKZGSettings {
     // ---------- sanity checks ------------------------------------------------
     if !n.is_power_of_two() {
         panic!("`n` must be a power of two");
@@ -328,7 +319,7 @@ pub fn generate_kzg_settings(
         let mut rng = test_rng();
         let mut bytes = [0u8; 32];
         rng.fill_bytes(&mut bytes);
-        bytes[0] &= 0x7F;             // force into the lower half (< 2^255)
+        bytes[0] &= 0x7F; // force into the lower half (< 2^255)
         FsFr::from_bytes(&bytes).expect("bytes -> field")
     });
 
