@@ -11,11 +11,12 @@ use rust_kzg_blst::types::{
     kzg_settings::FsKZGSettings
     ,
 };
+use std::collections::HashMap;
 use stir::ark_std::iterable::Iterable;
 
 pub struct KZG4844Rust {}
 impl DASScheme<FsFrShardedBlobs> for KZG4844Rust {
-    fn prove(&self, input_data: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings, data_fraction: &DataFraction) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs, Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
+    fn prove(&self, input_data: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings, data_fraction: &DataFraction) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs, Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs, HashMap<String, f64>) {
 
         // 1) expand and chunk
         let ext_blobs = tensor_expansion(input_data);
@@ -58,6 +59,7 @@ impl DASScheme<FsFrShardedBlobs> for KZG4844Rust {
             fraction_commitments,
             fraction_proofs,
             FsFrShardedBlobs { content: fraction_blobs },
+            HashMap::new(),
         )
     }
 

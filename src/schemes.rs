@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use crate::das_executor::DataFraction;
 use crate::network::SizeMetrics;
 use crate::schemes::kzg_eth::{KZG7594Eth, KZG7594EthProofPack};
@@ -46,6 +47,7 @@ pub trait DASScheme<ShardedData>: Send + Sync {
         Vec<FsG1>,
         Vec<FsG1>,
         ShardedData,
+        HashMap<String, f64>,
     );
     fn verify(
         &self,

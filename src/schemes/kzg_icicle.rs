@@ -21,11 +21,12 @@ use rust_kzg_blst::types::{
     kzg_settings::FsKZGSettings
     ,
 };
+use std::collections::HashMap;
 use stir::ark_std::iterable::Iterable;
 
 pub struct KZG4844ICICLE {}
 impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
-    fn prove(&self, input_data: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings, data_fraction: &DataFraction) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs, Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs) {
+    fn prove(&self, input_data: &Vec<Vec<FsFr>>, _challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings, data_fraction: &DataFraction) -> (Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs, Vec<FsG1>, Vec<FsG1>, FsFrShardedBlobs, HashMap<String, f64>) {
 
         let d_in: Vec<Scalar> = from_limbs(
             input_data.iter()
@@ -465,7 +466,8 @@ impl DASScheme<FsFrShardedBlobs> for KZG4844ICICLE {
             FsFrShardedBlobs { content: d_out },
             fraction_commitments,
             fraction_proofs,
-            FsFrShardedBlobs { content: fraction_blobs }
+            FsFrShardedBlobs { content: fraction_blobs },
+            HashMap::new(),
         )
     }
     fn verify(&self, commitments: Vec<FsG1>, proofs: Vec<FsG1>, sharded_data: &FsFrShardedBlobs, challenge_function: &dyn Fn(&[FsFr], &FsG1) -> FsFr, ts: &FsKZGSettings) -> bool {

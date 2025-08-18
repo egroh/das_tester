@@ -14,10 +14,13 @@ use rust_eth_kzg::{
     },
     Cell, CellRef, DASContext, KZGCommitment, KZGProof, Scalar,
 };
-use rust_kzg_blst::types::fr::FsFr;
-use rust_kzg_blst::types::g1::FsG1;
-use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
-
+use rust_kzg_blst::types::{
+    fr::FsFr,
+    g1::FsG1,
+    kzg_settings::FsKZGSettings,
+};
+use std::collections::HashMap;
+use std::time::Instant;
 // --- Helper Functions ---
 
 /// Converts a single `FsFr` from the `rust-kzg-blst` library to a `bls12_381::Scalar`.
@@ -102,10 +105,15 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
         Vec<FsG1>,
         Vec<FsG1>,
         KZG7594EthProofPack,
+        HashMap<String, f64>,
     ) {
-        // Initialize the context which contains the prover and verifier logic.
-        let ctx = DASContext::default();
+        let mut metrics = HashMap::new();
 
+        let ctx_init_time = Instant::now();
+        let ctx = DASContext::default();
+        metrics.insert("ctx_init".to_string(), ctx_init_time.elapsed().as_secs_f64());
+
+        let data_prep_time = Instant::now();
         // 1. Prepare and standardize the input data.
         // Make the scalars vector mutable to add padding.
         let mut scalars: Vec<Scalar> = input_data
@@ -124,6 +132,7 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
         // 3. Chunk the data. Since the length is now a multiple of the blob size,
         // this will include all original data plus the new padding.
         let eth_blobs: Vec<_> = scalars.chunks(FIELD_ELEMENTS_PER_BLOB).collect();
+        metrics.insert("data_preparation".to_string(), data_prep_time.elapsed().as_secs_f64());
 
         // 2. Initialize vectors to store all generated artifacts.
         let mut all_commitments = Vec::new();
@@ -132,6 +141,7 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
         let mut all_cells: Vec<Box<Cell>> = Vec::new();
         let mut all_proofs = Vec::new();
 
+        let proof_gen_time = Instant::now();
         // 3. Process each blob to generate its commitment, cells, and proofs.
         for (blob_idx, blob_scalars) in eth_blobs.iter().enumerate() {
             let blob_bytes: Vec<u8> = blob_scalars
@@ -160,7 +170,9 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
                 all_cell_indices.push(cell_idx as u64);
             }
         }
+        metrics.insert("proof_generation_loop".to_string(), proof_gen_time.elapsed().as_secs_f64());
 
+        let packaging_time = Instant::now();
         // 4. Assemble the full proof package.
         let full_pack = KZG7594EthProofPack {
             commitments: all_commitments.clone(),
@@ -184,6 +196,7 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
             cells: full_pack.cells[..num_fractional_cells].to_vec(),
             proofs: full_pack.proofs[..num_fractional_cells].to_vec(),
         };
+        metrics.insert("packaging".to_string(), packaging_time.elapsed().as_secs_f64());
 
         // The DASScheme trait requires returning Vec<FsG1>, but this scheme's artifacts are
         // byte-based and stored in the pack, so we return empty vectors.
@@ -194,6 +207,7 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
             Vec::new(),
             Vec::new(),
             fractional_pack,
+            metrics,
         )
     }
 

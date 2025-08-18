@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use ark_crypto_primitives::{merkle_tree::Config, sponge::CryptographicSponge};
 use ark_crypto_primitives::merkle_tree::MerkleTree;
 use ark_ff::FftField;
@@ -67,7 +68,7 @@ where
 
     fn commit(&self, polynomial: DensePolynomial<F>) -> (Self::Commitment, Self::Witness);
 
-    fn prove(&self, witness: Self::Witness) -> Self::Proof;
+    fn prove(&self, witness: Self::Witness, metrics: &mut HashMap<String, f64>) -> Self::Proof;
 
     fn open_commitment(
         &self,

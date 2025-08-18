@@ -5,6 +5,7 @@ use crate::schemes::fri_das::{convert_fr_to_field, F};
 use crate::schemes::DASScheme;
 use bincode::{error::{DecodeError, EncodeError}, Decode, Encode};
 use rust_kzg_blst::types::{fr::FsFr, g1::FsG1, kzg_settings::FsKZGSettings};
+use std::collections::HashMap;
 use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial};
 use stir::ark_std::test_rng;
 use stir::crypto::{
@@ -90,6 +91,7 @@ impl DASScheme<FRIAggregatedProofPack> for FRIRowScheme {
     ) -> (
         Vec<FsG1>, Vec<FsG1>, FRIAggregatedProofPack,
         Vec<FsG1>, Vec<FsG1>, FRIAggregatedProofPack,
+        HashMap<String, f64>,
     ) {
         let num_coeffs_per_row = input_data[0].len();
         let mut degree_param_for_row_domain_constructor = num_coeffs_per_row;
@@ -126,7 +128,7 @@ impl DASScheme<FRIAggregatedProofPack> for FRIRowScheme {
         for row_fsfr in input_data.iter() {
             let row_poly = convert_vec_to_polynomial_1d(row_fsfr);
 
-            let (full_data_package, fractional_data_package) = fri_core_prove::<FriProverS>(&row_poly, &stir_fri_params, data_fraction);
+            let (full_data_package, fractional_data_package, _) = fri_core_prove::<FriProverS>(&row_poly, &stir_fri_params, data_fraction);
 
             all_row_proofs_full.push(full_data_package);
             all_row_proofs_fractional.push(fractional_data_package);
@@ -140,7 +142,7 @@ impl DASScheme<FRIAggregatedProofPack> for FRIRowScheme {
             row_proofs: all_row_proofs_fractional,
         };
 
-        (Vec::new(), Vec::new(), full_pack, Vec::new(), Vec::new(), fractional_pack)
+        (Vec::new(), Vec::new(), full_pack, Vec::new(), Vec::new(), fractional_pack, HashMap::new())
     }
 
     fn verify(

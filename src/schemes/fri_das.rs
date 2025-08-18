@@ -1,18 +1,20 @@
-use bincode::{error::{DecodeError, EncodeError}, Decode, Encode};
+use bincode::{
+    error::{DecodeError, EncodeError},
+    Decode, Encode,
+};
 use kzg::Fr;
+use std::collections::HashMap;
 use std::iter::Sum;
 use std::ops::Add;
-use stir::ark_crypto_primitives::{
-    merkle_tree::Config as ArkMerkleConfig,
-};
+use std::time::Instant;
+use stir::ark_crypto_primitives::merkle_tree::Config as ArkMerkleConfig;
 use stir::ark_ff::{PrimeField, Zero};
 use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial, Polynomial};
 use stir::ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use stir::ark_std::test_rng;
 use stir::crypto::{
     fields,
-    fs::blake3::{default_fs_config, Blake3Config, Sponge as StirSponge}
-    ,
+    fs::blake3::{default_fs_config, Blake3Config, Sponge as StirSponge},
     merkle_tree::sha3 as stir_merkle_sha3,
     merkle_tree::sha3::MerkleTreeParams as StirSha3MerkleParams,
 };
@@ -99,7 +101,9 @@ pub fn encode_optional_ark<T: CanonicalSerialize, E: bincode::enc::Encoder>(
         Some(value) => {
             true.encode(encoder)?;
             let mut bytes = Vec::new();
-            value.serialize_compressed(&mut bytes).map_err(|e| EncodeError::OtherString(format!("{}: {}", error_msg, e)))?;
+            value
+                .serialize_compressed(&mut bytes)
+                .map_err(|e| EncodeError::OtherString(format!("{}: {}", error_msg, e)))?;
             bytes.encode(encoder)?;
         }
         None => {
@@ -115,7 +119,9 @@ pub fn decode_optional_ark<T: CanonicalDeserialize, D: bincode::de::Decoder>(
 ) -> Result<Option<T>, DecodeError> {
     if bool::decode(decoder)? {
         let bytes: Vec<u8> = Decode::decode(decoder)?;
-        T::deserialize_compressed(&bytes[..]).map_err(|e| DecodeError::OtherString(format!("{}: {}", error_msg, e))).map(Some)
+        T::deserialize_compressed(&bytes[..])
+            .map_err(|e| DecodeError::OtherString(format!("{}: {}", error_msg, e)))
+            .map(Some)
     } else {
         Ok(None)
     }
@@ -133,7 +139,9 @@ pub fn encode_optional_vec_vec_f<T: CanonicalSerialize, E: bincode::enc::Encoder
         Some(value) => {
             true.encode(encoder)?;
             let mut bytes = Vec::new();
-            value.serialize_compressed(&mut bytes).map_err(|_| EncodeError::OtherString(error_msg.into()))?;
+            value
+                .serialize_compressed(&mut bytes)
+                .map_err(|_| EncodeError::OtherString(error_msg.into()))?;
             bytes.encode(encoder)?;
         }
         None => {
@@ -149,7 +157,9 @@ pub fn decode_optional_vec_vec_f<T: CanonicalDeserialize, D: bincode::de::Decode
 ) -> Result<Option<T>, DecodeError> {
     if bool::decode(decoder)? {
         let bytes: Vec<u8> = Decode::decode(decoder)?;
-        T::deserialize_compressed(&bytes[..]).map_err(|_| DecodeError::OtherString(error_msg.into())).map(Some)
+        T::deserialize_compressed(&bytes[..])
+            .map_err(|_| DecodeError::OtherString(error_msg.into()))
+            .map(Some)
     } else {
         Ok(None)
     }
@@ -159,21 +169,39 @@ impl<StirLibProof: CanonicalSerialize> Encode for FRIGeneralProofPack<StirLibPro
     fn encode<E: bincode::enc::Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
         // master_commitment_root
         let mut root_bytes = Vec::new();
-        self.master_commitment_root.serialize_compressed(&mut root_bytes)
-            .map_err(|_| EncodeError::OtherString("Master commitment root serialization failed".into()))?;
+        self.master_commitment_root
+            .serialize_compressed(&mut root_bytes)
+            .map_err(|_| {
+                EncodeError::OtherString("Master commitment root serialization failed".into())
+            })?;
         root_bytes.encode(encoder)?;
 
-        encode_optional_ark(&self.full_fri_proof, encoder, "Full FRI proof serialization failed")?;
+        encode_optional_ark(
+            &self.full_fri_proof,
+            encoder,
+            "Full FRI proof serialization failed",
+        )?;
 
         // polynomial_coefficients
         let mut poly_bytes = Vec::new();
-        self.polynomial_coefficients.serialize_compressed(&mut poly_bytes)
-            .map_err(|e| EncodeError::OtherString(format!("Polynomial serialization failed: {}", e)))?;
+        self.polynomial_coefficients
+            .serialize_compressed(&mut poly_bytes)
+            .map_err(|e| {
+                EncodeError::OtherString(format!("Polynomial serialization failed: {}", e))
+            })?;
         poly_bytes.encode(encoder)?;
 
         self.sampled_leaf_indices.encode(encoder)?;
-        encode_optional_vec_vec_f(&self.sampled_leaves_data, encoder, "Merkle leaves serialization failed")?;
-        encode_optional_ark(&self.merkle_range_proof_for_sampled_leaves, encoder, "Merkle multi-proof serialization failed")?;
+        encode_optional_vec_vec_f(
+            &self.sampled_leaves_data,
+            encoder,
+            "Merkle leaves serialization failed",
+        )?;
+        encode_optional_ark(
+            &self.merkle_range_proof_for_sampled_leaves,
+            encoder,
+            "Merkle multi-proof serialization failed",
+        )?;
 
         self.stir_fri_params.encode(encoder)?;
         Ok(())
@@ -186,25 +214,39 @@ macro_rules! guard_let_else {
         let $let_pat = $expr else { $else_expr };
     };
 }
-impl<Context, StirLibProof: CanonicalDeserialize> Decode<Context> for FRIGeneralProofPack<StirLibProof> {
-    fn decode<D: bincode::de::Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
+impl<Context, StirLibProof: CanonicalDeserialize> Decode<Context>
+    for FRIGeneralProofPack<StirLibProof>
+{
+    fn decode<D: bincode::de::Decoder<Context = Context>>(
+        decoder: &mut D,
+    ) -> Result<Self, DecodeError> {
         // master_commitment_root
         let root_bytes: Vec<u8> = Decode::decode(decoder)?;
-        let master_commitment_root = <CurrentMerkleConfig as ArkMerkleConfig>::InnerDigest::deserialize_compressed(&root_bytes[..])
-            .map_err(|_| DecodeError::OtherString("Master commitment root deserialization failed".into()))?;
+        let master_commitment_root =
+            <CurrentMerkleConfig as ArkMerkleConfig>::InnerDigest::deserialize_compressed(
+                &root_bytes[..],
+            )
+            .map_err(|_| {
+                DecodeError::OtherString("Master commitment root deserialization failed".into())
+            })?;
 
         let full_fri_proof = decode_optional_ark(decoder, "Full FRI proof deserialization failed")?;
 
         let poly_bytes: Vec<u8> = Decode::decode(decoder)?;
         let polynomial_coefficients = DensePolynomial::<F>::deserialize_compressed(&poly_bytes[..])
-            .map_err(|_| DecodeError::OtherString("Polynomial coefficients deserialization failed".into()))?;
+            .map_err(|_| {
+                DecodeError::OtherString("Polynomial coefficients deserialization failed".into())
+            })?;
 
         // sampled_leaf_indices
         let sampled_leaf_indices: Option<Vec<usize>> = Decode::decode(decoder)?;
-        let sampled_leaves_data = decode_optional_vec_vec_f(decoder, "Merkle leaves deserialization failed")?;
-        let merkle_multi_proof_for_sampled_leaves = decode_optional_ark(decoder, "Merkle multi-proof deserialization failed")?;
+        let sampled_leaves_data =
+            decode_optional_vec_vec_f(decoder, "Merkle leaves deserialization failed")?;
+        let merkle_multi_proof_for_sampled_leaves =
+            decode_optional_ark(decoder, "Merkle multi-proof deserialization failed")?;
 
-        let stir_fri_params: StirParameters<F, CurrentMerkleConfig, CurrentSponge> = Decode::decode(decoder)?;
+        let stir_fri_params: StirParameters<F, CurrentMerkleConfig, CurrentSponge> =
+            Decode::decode(decoder)?;
 
         Ok(Self {
             master_commitment_root,
@@ -231,10 +273,10 @@ pub struct FRIScheme {
 impl FRIScheme {
     pub fn new() -> Self {
         FRIScheme {
-            security_level: 120, // Target cryptographic security level in bits
+            security_level: 120,          // Target cryptographic security level in bits
             protocol_security_level: 100, // Soundness error target for FRI protocol
-            starting_rate: 2, // For 4x expansion (1 << 2 = 4).
-            fri_folding_factor: 8, // Standard folding factor
+            starting_rate: 2,             // For 4x expansion (1 << 2 = 4).
+            fri_folding_factor: 8,        // Standard folding factor
             fiat_shamir_config: default_fs_config(),
         }
     }
@@ -269,18 +311,43 @@ pub fn convert_vec_to_polynomial_global(input_data: &Vec<Vec<FsFr>>) -> DensePol
 ///
 /// The function returns two packages: one representing the proof for the full dataset and another
 /// for a requested fraction, which is used for sampling verification.
-pub fn fri_core_prove<ProverImpl: Prover<F, CurrentMerkleConfig, CurrentSponge>>(poly: &DensePolynomial<F>, stir_fri_params: &StirParameters<F, CurrentMerkleConfig, CurrentSponge>, data_fraction: &DataFraction) -> (FRIGeneralProofPack<ProverImpl::Proof>, FRIGeneralProofPack<ProverImpl::Proof>) {
+pub fn fri_core_prove<ProverImpl: Prover<F, CurrentMerkleConfig, CurrentSponge>>(
+    poly: &DensePolynomial<F>,
+    stir_fri_params: &StirParameters<F, CurrentMerkleConfig, CurrentSponge>,
+    data_fraction: &DataFraction,
+) -> (
+    FRIGeneralProofPack<ProverImpl::Proof>,
+    FRIGeneralProofPack<ProverImpl::Proof>,
+    HashMap<String, f64>,
+) {
+    let mut metrics = HashMap::new();
+    // This is the single, authoritative timer for the entire operation.
+    let total_time_start = Instant::now();
+
+    let prover_new_start = Instant::now();
     let prover = ProverImpl::new(stir_fri_params.clone());
+    metrics.insert(
+        "prover_new".to_string(),
+        prover_new_start.elapsed().as_secs_f64(),
+    );
+
+    let commit_start = Instant::now();
     let (commitment, witness) = prover.commit(poly.clone());
-    let proof = prover.prove(witness.clone());
+    metrics.insert(
+        "prover_commit".to_string(),
+        commit_start.elapsed().as_secs_f64(),
+    );
+
+    let proof = prover.prove(witness.clone(), &mut metrics);
+
+    let pack_construction_start = Instant::now();
 
     let total_merkle_leaves_full = witness.folded_evals().len();
     let all_leaf_indices_full: Vec<usize> = (0..total_merkle_leaves_full).collect();
-    let merkle_range_proof_for_all_leaves = witness.merkle_tree().generate_range_proof(
-        0,
-        total_merkle_leaves_full.saturating_sub(1),
-    ).expect("Merkle range proof generation failed");
-
+    let merkle_range_proof_for_all_leaves = witness
+        .merkle_tree()
+        .generate_range_proof(0, total_merkle_leaves_full.saturating_sub(1))
+        .expect("Merkle range proof generation failed");
     let full_data_package = FRIGeneralProofPack {
         master_commitment_root: commitment.root().clone(),
         full_fri_proof: Some(proof.clone()),
@@ -290,40 +357,50 @@ pub fn fri_core_prove<ProverImpl: Prover<F, CurrentMerkleConfig, CurrentSponge>>
         merkle_range_proof_for_sampled_leaves: Some(merkle_range_proof_for_all_leaves),
         stir_fri_params: stir_fri_params.clone(),
     };
-
-    let num_leaves_for_fraction = data_fraction.calculate(total_merkle_leaves_full)
-        .min(total_merkle_leaves_full).max(1);
+    let num_leaves_for_fraction = data_fraction
+        .calculate(total_merkle_leaves_full)
+        .min(total_merkle_leaves_full)
+        .max(1);
     let contiguous_leaf_indices_fractional: Vec<usize> = (0..num_leaves_for_fraction).collect();
-
     let mut sampled_leaves_data_fractional = Vec::with_capacity(num_leaves_for_fraction);
     for &leaf_idx in &contiguous_leaf_indices_fractional {
         sampled_leaves_data_fractional.push(witness.folded_evals()[leaf_idx].clone());
     }
-
-    let merkle_range_proof_fractional = witness.merkle_tree().generate_range_proof(
-        0,
-        num_leaves_for_fraction.saturating_sub(1),
-    ).expect("Merkle range proof generation failed");
-
-    let num_coeffs_for_fractional_poly = (num_leaves_for_fraction * stir_fri_params.folding_factor)
-        .min(poly.coeffs().len());
+    let merkle_range_proof_fractional = witness
+        .merkle_tree()
+        .generate_range_proof(0, num_leaves_for_fraction.saturating_sub(1))
+        .expect("Merkle range proof generation failed");
+    let num_coeffs_for_fractional_poly =
+        (num_leaves_for_fraction * stir_fri_params.folding_factor).min(poly.coeffs().len());
     let fractional_poly_coeffs = DensePolynomial::from_coefficients_vec(
-        poly.coeffs().iter().take(num_coeffs_for_fractional_poly).cloned().collect()
+        poly.coeffs()
+            .iter()
+            .take(num_coeffs_for_fractional_poly)
+            .cloned()
+            .collect(),
     );
-
     let fractional_data_package = FRIGeneralProofPack {
         master_commitment_root: commitment.root().clone(),
-        full_fri_proof: Some(proof.clone()),
+        full_fri_proof: Some(proof),
         polynomial_coefficients: fractional_poly_coeffs,
         sampled_leaf_indices: Some(contiguous_leaf_indices_fractional),
         sampled_leaves_data: Some(sampled_leaves_data_fractional),
         merkle_range_proof_for_sampled_leaves: Some(merkle_range_proof_fractional),
         stir_fri_params: stir_fri_params.clone(),
     };
-    (
-        full_data_package,
-        fractional_data_package,
-    )
+
+    metrics.insert(
+        "pack_construction_time".to_string(),
+        pack_construction_start.elapsed().as_secs_f64(),
+    );
+
+    // This metric represents the total wall-clock time and will be used for the sanity check.
+    metrics.insert(
+        "Total Generation Time".to_string(),
+        total_time_start.elapsed().as_secs_f64(),
+    );
+
+    (full_data_package, fractional_data_package, metrics)
 }
 
 /// Core verification logic that implements the `Ver` (Verify) algorithm of the Erasure Code
@@ -343,14 +420,17 @@ pub fn fri_core_prove<ProverImpl: Prover<F, CurrentMerkleConfig, CurrentSponge>>
 ///     here implies the specific sample is invalid or fraudulent.
 ///
 /// A successful verification provides high confidence in the availability and integrity of the sampled data.
-pub fn core_fri_verify<VerifierImpl: Verifier<F, CurrentMerkleConfig, CurrentSponge>>(sharded_data_pack: &FRIGeneralProofPack<VerifierImpl::Proof>) -> bool {
+pub fn core_fri_verify<VerifierImpl: Verifier<F, CurrentMerkleConfig, CurrentSponge>>(
+    sharded_data_pack: &FRIGeneralProofPack<VerifierImpl::Proof>,
+) -> bool {
     guard_let_else!(Some(ref fri_proof) = sharded_data_pack.full_fri_proof, {
         eprintln!("Critical: Full FRI proof not present in package. Cannot verify low-degree property.");
         return false;
     });
 
     let verifier = VerifierImpl::new(sharded_data_pack.stir_fri_params.clone());
-    let commitment_obj = VerifierImpl::Commitment::new(sharded_data_pack.master_commitment_root.clone());
+    let commitment_obj =
+        VerifierImpl::Commitment::new(sharded_data_pack.master_commitment_root.clone());
     if !verifier.verify(&commitment_obj, fri_proof) {
         eprintln!("Full FRI proof verification failed.");
         return false;
@@ -366,15 +446,20 @@ pub fn core_fri_verify<VerifierImpl: Verifier<F, CurrentMerkleConfig, CurrentSpo
             &sharded_data_pack.master_commitment_root,
             leaves_data,
         ) {
-            Ok(true) => {},
-            Ok(false) => { eprintln!("Merkle range proof failed"); return false; }
-            Err(e)   => { eprintln!("Error in range-proof verify: {:?}", e); return false; }
+            Ok(true) => {}
+            Ok(false) => {
+                eprintln!("Merkle range proof failed");
+                return false;
+            }
+            Err(e) => {
+                eprintln!("Error in range-proof verify: {:?}", e);
+                return false;
+            }
         }
     }
 
     true
 }
-
 
 impl DASScheme<FRIProofPack> for FRIScheme {
     fn prove(
@@ -384,8 +469,13 @@ impl DASScheme<FRIProofPack> for FRIScheme {
         _ts: &FsKZGSettings,
         data_fraction: &DataFraction,
     ) -> (
-        Vec<FsG1>, Vec<FsG1>, FRIProofPack,
-        Vec<FsG1>, Vec<FsG1>, FRIProofPack,
+        Vec<FsG1>,
+        Vec<FsG1>,
+        FRIProofPack,
+        Vec<FsG1>,
+        Vec<FsG1>,
+        FRIProofPack,
+        HashMap<String, f64>,
     ) {
         let poly = convert_vec_to_polynomial_global(input_data);
         let num_coeffs = poly.coeffs().len();
@@ -393,12 +483,17 @@ impl DASScheme<FRIProofPack> for FRIScheme {
         let mut degree_param_for_domain_constructor = num_coeffs;
         if !degree_param_for_domain_constructor.is_power_of_two() {
             let mut log_size = 0;
-            while (1 << log_size) < degree_param_for_domain_constructor { log_size += 1; }
+            while (1 << log_size) < degree_param_for_domain_constructor {
+                log_size += 1;
+            }
             degree_param_for_domain_constructor = 1 << log_size;
         }
 
         let actual_poly_degree = if poly.is_zero() { 0 } else { poly.degree() };
-        let fri_params_stopping_degree = (actual_poly_degree + 1).checked_div(1 << 6).unwrap_or(1).max(1);
+        let fri_params_stopping_degree = (actual_poly_degree + 1)
+            .checked_div(1 << 6)
+            .unwrap_or(1)
+            .max(1);
 
         let (leaf_hash_params, two_to_one_params) =
             stir_merkle_sha3::default_config::<F>(&mut test_rng(), self.fri_folding_factor);
@@ -417,19 +512,52 @@ impl DASScheme<FRIProofPack> for FRIScheme {
             _field: std::marker::PhantomData,
         };
 
-        let (full_data_package, fractional_data_package) = fri_core_prove::<FriProverS>(&poly, &stir_fri_params, data_fraction);
-        ( Vec::new(), Vec::new(), full_data_package, Vec::new(), Vec::new(), fractional_data_package )
+        let (full_data_package, fractional_data_package, metrics) =
+            fri_core_prove::<FriProverS>(&poly, &stir_fri_params, data_fraction);
+        (
+            Vec::new(),
+            Vec::new(),
+            full_data_package,
+            Vec::new(),
+            Vec::new(),
+            fractional_data_package,
+            metrics,
+        )
     }
 
-    fn verify(&self, _c: Vec<FsG1>, _p: Vec<FsG1>, pack: &FRIProofPack, _cf: &dyn Fn(&[FsFr], &FsG1) -> FsFr, _ts: &FsKZGSettings) -> bool {
+    fn verify(
+        &self,
+        _c: Vec<FsG1>,
+        _p: Vec<FsG1>,
+        pack: &FRIProofPack,
+        _cf: &dyn Fn(&[FsFr], &FsG1) -> FsFr,
+        _ts: &FsKZGSettings,
+    ) -> bool {
         core_fri_verify::<FriVerifierS>(pack)
     }
-    fn size_metrics(&self, _c: &Vec<FsG1>, _p: &Vec<FsG1>, full: &FRIProofPack, _fc: &Vec<FsG1>, _fp: &Vec<FsG1>, frac: &FRIProofPack) -> SizeMetrics {
+    fn size_metrics(
+        &self,
+        _c: &Vec<FsG1>,
+        _p: &Vec<FsG1>,
+        full: &FRIProofPack,
+        _fc: &Vec<FsG1>,
+        _fp: &Vec<FsG1>,
+        frac: &FRIProofPack,
+    ) -> SizeMetrics {
         let full_sizes = calculate_single_global_pack_das_sizes(full);
         let frac_sizes = calculate_single_global_pack_das_sizes(frac);
-        SizeMetrics::new( full_sizes.commitment_size, full_sizes.proof_elements_size, full_sizes.sharded_leaves_size, frac_sizes.commitment_size, frac_sizes.proof_elements_size, frac_sizes.sharded_leaves_size)
+        SizeMetrics::new(
+            full_sizes.commitment_size,
+            full_sizes.proof_elements_size,
+            full_sizes.sharded_leaves_size,
+            frac_sizes.commitment_size,
+            frac_sizes.proof_elements_size,
+            frac_sizes.sharded_leaves_size,
+        )
     }
-    fn name(&self) -> &'static str { "FRIScheme" }
+    fn name(&self) -> &'static str {
+        "FRIScheme"
+    }
 }
 
 /// Internal struct to hold calculated sizes for one FRIProofPack.
@@ -445,7 +573,7 @@ impl Add for CalculatedGlobalPackSizes {
     type Output = Self;
     fn add(self, rhs: Self) -> Self::Output {
         Self {
-            commitment_size:     self.commitment_size     + rhs.commitment_size,
+            commitment_size: self.commitment_size + rhs.commitment_size,
             proof_elements_size: self.proof_elements_size + rhs.proof_elements_size,
             sharded_leaves_size: self.sharded_leaves_size + rhs.sharded_leaves_size,
         }
@@ -460,18 +588,28 @@ impl Sum for CalculatedGlobalPackSizes {
 }
 
 /// Calculates DAS-relevant sizes for a single FRIProofPack.
-pub fn calculate_single_global_pack_das_sizes<StirLibProof: CanonicalSerialize>(package: &FRIGeneralProofPack<StirLibProof>) -> CalculatedGlobalPackSizes {
+pub fn calculate_single_global_pack_das_sizes<StirLibProof: CanonicalSerialize>(
+    package: &FRIGeneralProofPack<StirLibProof>,
+) -> CalculatedGlobalPackSizes {
     let mut root_bytes = Vec::new();
-    package.master_commitment_root.serialize_compressed(&mut root_bytes).unwrap();
+    package
+        .master_commitment_root
+        .serialize_compressed(&mut root_bytes)
+        .unwrap();
     let commitment_size = root_bytes.len();
 
     let fri_proof_size = get_optional_ark_serialized_size(&package.full_fri_proof);
-    let merkle_multi_proof_size = get_optional_ark_serialized_size(&package.merkle_range_proof_for_sampled_leaves);
+    let merkle_multi_proof_size =
+        get_optional_ark_serialized_size(&package.merkle_range_proof_for_sampled_leaves);
     let proof_elements_size = fri_proof_size + merkle_multi_proof_size;
 
     let sharded_leaves_size = get_leaves_data_ark_serialized_size(&package.sampled_leaves_data);
 
-    CalculatedGlobalPackSizes { commitment_size, proof_elements_size, sharded_leaves_size }
+    CalculatedGlobalPackSizes {
+        commitment_size,
+        proof_elements_size,
+        sharded_leaves_size,
+    }
 }
 
 /// Converts a single `FsFr` (from rust_kzg_blst) to an arkworks field element `F`.
@@ -499,14 +637,22 @@ pub fn get_leaves_data_ark_serialized_size<F: PrimeField + CanonicalSerialize>(
     leaves_data: &Option<Vec<Vec<F>>>,
 ) -> usize {
     leaves_data.as_ref().map_or(0, |leaves_vec| {
-        leaves_vec.iter().flat_map(|leaf_content| { // leaf_content is Vec<F>
-            leaf_content.iter().map(|fe| { // fe is F
-                let mut fe_bytes = Vec::new();
-                fe.serialize_compressed(&mut fe_bytes).unwrap_or_else(|e| {
-                    panic!("Field element serialization failed during size calculation: {:?}",e)
-                });
-                fe_bytes.len()
+        leaves_vec
+            .iter()
+            .flat_map(|leaf_content| {
+                // leaf_content is Vec<F>
+                leaf_content.iter().map(|fe| {
+                    // fe is F
+                    let mut fe_bytes = Vec::new();
+                    fe.serialize_compressed(&mut fe_bytes).unwrap_or_else(|e| {
+                        panic!(
+                            "Field element serialization failed during size calculation: {:?}",
+                            e
+                        )
+                    });
+                    fe_bytes.len()
+                })
             })
-        }).sum()
+            .sum()
     })
 }

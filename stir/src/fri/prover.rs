@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+use std::time::Instant;
 use ark_crypto_primitives::{
     merkle_tree::{Config, MerkleTree},
     sponge::{Absorb, CryptographicSponge},
@@ -103,30 +105,39 @@ where
             },
         )
     }
-
-    fn prove(&self, witness: Witness<F, MerkleConfig>) -> Proof<F, MerkleConfig> {
+    fn prove(&self, witness: Witness<F, MerkleConfig>, metrics: &mut HashMap<String, f64>) -> Proof<F, MerkleConfig> {
         assert!(witness.polynomial.degree() < self.parameters.starting_degree);
 
-        let mut sponge = FSConfig::new(&self.parameters.fiat_shamir_config);
-        sponge.absorb(&witness.merkle_tree.root());
-
+        let initial_clone_time = Instant::now();
         let mut g_domain = witness.domain.clone();
         let mut g_poly = witness.polynomial.clone();
-
-        // Commit phase
-        let mut commitments = vec![];
         let mut merkle_trees = vec![witness.merkle_tree.clone()];
-        let mut folded_evals = vec![witness.folded_evals];
+        let mut folded_evals = vec![witness.folded_evals.clone()];
+        metrics.insert("prove_initial_clones".to_string(), initial_clone_time.elapsed().as_secs_f64());
+
+        let sponge_init_time = Instant::now();
+        let mut sponge = FSConfig::new(&self.parameters.fiat_shamir_config);
+        sponge.absorb(&witness.merkle_tree.root());
+        metrics.insert("prove_sponge_init".to_string(), sponge_init_time.elapsed().as_secs_f64());
+
+        // --- Commit phase ---
+        let mut commitments = vec![];
 
         let mut folding_randomness = sponge.squeeze_field_elements(1)[0];
-        for _ in 0..self.parameters.num_rounds {
+        for round in 0..self.parameters.num_rounds {
+            let round_timer = Instant::now();
+
+            let poly_fold_timer = Instant::now();
             // Fold the initial polynomial
             g_poly = poly_utils::folding::poly_fold(
                 &g_poly,
                 self.parameters.folding_factor,
                 folding_randomness,
             );
+            metrics.insert(format!("commit_round_{}_poly_fold", round), poly_fold_timer.elapsed().as_secs_f64());
 
+
+            let interpolation_timer = Instant::now();
             let prev_evals = folded_evals.last().unwrap();
 
             // The following lines are just precomputations, to avoid having to do inversion
@@ -152,106 +163,84 @@ where
                 counter *= scale;
             }
 
-            // Compute the evalations of the folded polynomial
-            let g_evaluations: Vec<_> = prev_evals
-                .iter()
-                .zip(coset_offsets.into_iter())
-                .zip(coset_offsets_inv.into_iter())
-                .map(|((e, c), ci)| (e, c, ci))
-                .map(|(evals, coset_offset, coset_offset_inv)| {
-                    poly_utils::interpolation::fft_interpolate(
-                        generator,
-                        coset_offset,
-                        generator_inv,
-                        coset_offset_inv,
-                        size_inv,
-                        evals,
-                    )
-                    .evaluate(&folding_randomness)
-                })
-                .collect();
+            let mut g_evaluations = Vec::with_capacity(prev_evals.len());
+            for i in 0..prev_evals.len() {
+                let interpolated_poly = poly_utils::interpolation::fft_interpolate(
+                    generator,
+                    coset_offsets[i],
+                    generator_inv,
+                    coset_offsets_inv[i],
+                    size_inv,
+                    &prev_evals[i],
+                );
+                g_evaluations.push(interpolated_poly.evaluate(&folding_randomness));
+            }
+            metrics.insert(format!("commit_round_{}_interpolation", round), interpolation_timer.elapsed().as_secs_f64());
 
-            /*
-             * The following codes are other attempts at doing this
-            let domain_points = g_domain.backing_domain.elements().collect::<Vec<_>>();
-            let folded_domains =
-                utils::stack_evaluations(domain_points, self.parameters.folding_factor);
-            let g_evaluations = prev_evals
-                .iter()
-                .enumerate()
-                .map(|(i, evals)| {
-                    let interpol = evals
-                        .iter()
-                        .enumerate()
-                        .map(|(j, &e)| (folded_domains[i][j], e))
-                        .collect();
-
-                    poly_utils::folding::fold(
-                        interpol,
-                        self.parameters.folding_factor,
-                        folding_randomness,
-                    )
-                })
-                .collect();
-            */
-
+            let domain_scaling_timer = Instant::now();
             g_domain = g_domain.scale(self.parameters.folding_factor);
-            //let g_evaluations = g_poly.evaluate_over_domain_by_ref(g_domain.backing_domain).evals;
+            metrics.insert(format!("commit_round_{}_domain_scaling", round), domain_scaling_timer.elapsed().as_secs_f64());
 
-            let g_folded_evaluations =
-                utils::stack_evaluations(g_evaluations, self.parameters.folding_factor);
+            let eval_folding_timer = Instant::now();
+            let g_folded_evaluations = utils::stack_evaluations(g_evaluations, self.parameters.folding_factor);
+            metrics.insert(format!("commit_round_{}_eval_folding", round), eval_folding_timer.elapsed().as_secs_f64());
+
+            let merkle_build_timer = Instant::now();
             let g_merkle = MerkleTree::<MerkleConfig>::new(
                 &self.parameters.leaf_hash_params,
                 &self.parameters.two_to_one_params,
                 &g_folded_evaluations,
-            )
-            .unwrap();
+            ).unwrap();
+            metrics.insert(format!("commit_round_{}_merkle_build", round), merkle_build_timer.elapsed().as_secs_f64());
+
             let g_root = g_merkle.root();
             sponge.absorb(&g_root);
-
             folding_randomness = sponge.squeeze_field_elements(1)[0];
-
             commitments.push(g_root);
             merkle_trees.push(g_merkle);
             folded_evals.push(g_folded_evaluations);
+            metrics.insert(format!("commit_round_{}_total", round), round_timer.elapsed().as_secs_f64());
         }
 
-        g_poly = poly_utils::folding::poly_fold(
-            &g_poly,
-            self.parameters.folding_factor,
-            folding_randomness,
-        );
+        let final_poly_fold_timer = Instant::now();
+        g_poly = poly_utils::folding::poly_fold( &g_poly, self.parameters.folding_factor, folding_randomness, );
+        metrics.insert("prove_final_poly_fold".to_string(), final_poly_fold_timer.elapsed().as_secs_f64());
 
-        // Query phase
+        // --- Query phase ---
         let mut folded_evals_len = witness.domain.size() / self.parameters.folding_factor;
-        let mut query_indexes = utils::dedup(
-            (0..self.parameters.repetitions)
-                .map(|_| utils::squeeze_integer(&mut sponge, folded_evals_len)),
-        );
 
-        // Note that we include final round as well
+        let query_index_gen_timer = Instant::now();
+        let query_indexes = utils::dedup( (0..self.parameters.repetitions).map(|_| utils::squeeze_integer(&mut sponge, folded_evals_len)), );
+        metrics.insert("query_phase_index_generation".to_string(), query_index_gen_timer.elapsed().as_secs_f64());
+
         let mut round_proofs = vec![];
+        let mut current_query_indexes = query_indexes;
         for round in 0..=self.parameters.num_rounds {
-            let queries_to_prev_ans = query_indexes
-                .iter()
-                .map(|&index| folded_evals[round][index].clone())
-                .collect();
-            let queries_to_prev_proof = merkle_trees[round]
-                .generate_multi_proof(query_indexes.clone())
-                .unwrap();
+            let round_timer = Instant::now();
+            let proof_gen_timer = Instant::now();
+            let queries_to_prev_ans = current_query_indexes.iter().map(|&index| folded_evals[round][index].clone()).collect();
+            let queries_to_prev_proof = merkle_trees[round].generate_multi_proof(current_query_indexes.clone()).unwrap();
+            metrics.insert(format!("query_round_{}_proof_generation", round), proof_gen_timer.elapsed().as_secs_f64());
+
             let queries_to_prev = (queries_to_prev_ans, queries_to_prev_proof);
-
-            folded_evals_len = folded_evals_len / self.parameters.folding_factor;
-            query_indexes = utils::dedup(query_indexes.into_iter().map(|i| i % folded_evals_len));
-
             round_proofs.push(RoundProofs { queries_to_prev });
+
+            if round < self.parameters.num_rounds {
+                folded_evals_len /= self.parameters.folding_factor;
+                current_query_indexes = utils::dedup(current_query_indexes.into_iter().map(|i| i % folded_evals_len));
+            }
+            metrics.insert(format!("query_round_{}_total", round), round_timer.elapsed().as_secs_f64());
         }
+
+        let pow_timer = Instant::now();
+        let pow_nonce = utils::proof_of_work(&mut sponge, self.parameters.pow_bits);
+        metrics.insert("prove_pow".to_string(), pow_timer.elapsed().as_secs_f64());
 
         Proof {
             final_polynomial: g_poly,
             commitments,
             round_proofs,
-            pow_nonce: utils::proof_of_work(&mut sponge, self.parameters.pow_bits),
+            pow_nonce,
         }
     }
 

@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use bincode::{config, Decode, Encode};
 use clap::Parser;
-use das_tester::das_executor::{generate_2d_benchmark_data, DataFraction};
+use das_tester::das_executor::{generate_2d_benchmark_data, print_percentiles, write_prover_metrics_to_csv, DataFraction};
 use das_tester::network::ControlMessage::ShutdownVerifier;
 use das_tester::network::NetworkMessage::ControlMessage;
 use das_tester::network::{
@@ -45,6 +46,8 @@ fn network_prove_verify<D: Encode + Decode<()>>(
 ) -> (Metrics, bool) {
     let start_total = Instant::now();
     let mut generation_times = Vec::with_capacity(internal_reps);
+    let mut additional_metrics_vec: Vec<HashMap<String, f64>> = Vec::new();
+
     let (
         commitments,
         proofs,
@@ -52,15 +55,48 @@ fn network_prove_verify<D: Encode + Decode<()>>(
         fraction_commitments,
         fraction_proofs,
         fraction_sharded_data,
+        initial_metrics,
     ) = das_scheme.prove(&blobs, &compute_challenge, &ts, &data_fraction);
+    additional_metrics_vec.push(initial_metrics);
 
     for _ in 0..internal_reps {
         let start_gen = Instant::now();
-        das_scheme.prove(&blobs, &compute_challenge, &ts, &data_fraction);
+        let (_, _, _, _, _, _, current_metrics)= das_scheme.prove(&blobs, &compute_challenge, &ts, &data_fraction);
         generation_times.push(start_gen.elapsed().as_secs_f64());
+        additional_metrics_vec.push(current_metrics);
     }
 
     let (generation_time_avg, generation_time_stdev) = calculate_stats(&generation_times);
+    print_percentiles(&generation_times, "Generation", blobs.len(), blobs[0].len());
+
+    // Print additional metrics
+    // This block replaces the old println! loop for additional metrics.
+    if !additional_metrics_vec.is_empty() {
+        let mut averaged_metrics: HashMap<String, f64> = HashMap::new();
+        let num_runs = additional_metrics_vec.len() as f64;
+
+        // Average the metrics from all internal repetitions
+        for metrics_map in additional_metrics_vec.iter() {
+            for (key, value) in metrics_map.iter() {
+                *averaged_metrics.entry(key.clone()).or_insert(0.0) += value;
+            }
+        }
+        for value in averaged_metrics.values_mut() {
+            *value /= num_runs;
+        }
+
+        // Write the averaged metrics to the CSV file.
+        println!("Writing prover metrics to CSV...");
+        if let Err(e) = write_prover_metrics_to_csv(
+            "../tex/tumthesis/figuregenerator2/prover_metrics.csv",
+            blobs[0].len(), // This is the 'm' value
+            generation_time_avg,
+            &averaged_metrics,
+        ) {
+            eprintln!("Failed to write to CSV: {}", e);
+        }
+    }
+
 
     let size_metrics = das_scheme.size_metrics(
         &commitments,
@@ -130,7 +166,7 @@ fn network_prove_verify<D: Encode + Decode<()>>(
                 size: size_metrics,
             };
 
-            println!("Run complete: {:#?}", &metrics);
+            // println!("Run complete: {:#?}", &metrics);
             (metrics, verifier_metrics.verified)
         }
         _ => {

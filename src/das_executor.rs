@@ -1,7 +1,11 @@
-use rand::Rng;
+use csv::Writer;
+use rand::{Rng, SeedableRng};
+use std::collections::HashMap;
 use std::env::set_current_dir;
 use std::fs::File;
+use std::fs::OpenOptions;
 use std::io::Read;
+use std::path::Path;
 use std::time::Instant;
 use stir::ark_std::rand::RngCore;
 
@@ -93,6 +97,112 @@ fn calculate_stats(times: &[f64]) -> (f64, f64) {
     (mean, std_dev)
 }
 
+/// Writes a header and a single record of prover metrics to a CSV file dynamically.
+///
+/// This function discovers metric names from the HashMap keys at runtime. It creates
+/// the file and writes the header if it doesn't exist, then appends the new data row.
+/// Note: For consistent columns, it's best to delete the CSV file before a new
+/// benchmark suite is run.
+///
+/// # Arguments
+///
+/// * `filename` - The path to the output CSV file.
+/// * `m_val` - The 'm' value for the current benchmark run.
+/// * `generation_time` - The total generation time for the run.
+/// * `prover_metrics` - A HashMap containing the detailed prover breakdown metrics.
+///
+/// # Returns
+///
+/// A Result indicating success or an I/O or CSV writing error.
+pub fn write_prover_metrics_to_csv(
+    filename: &str,
+    m_val: usize,
+    generation_time: f64,
+    prover_metrics: &HashMap<String, f64>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // --- DYNAMIC HEADER GENERATION ---
+    // 1. Get all metric names (keys) from the HashMap.
+    let mut metric_headers: Vec<&String> = prover_metrics.keys().collect();
+    // 2. Sort them alphabetically for a consistent column order.
+    metric_headers.sort();
+
+    // 3. Create the full, ordered list of headers.
+    let mut headers = vec!["m".to_string(), "Generation Time".to_string()];
+    headers.extend(metric_headers.into_iter().cloned());
+    // --- END DYNAMIC HEADER GENERATION ---
+
+    let file_exists = Path::new(filename).exists();
+
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .append(true)
+        .open(filename)?;
+
+    let mut wtr = Writer::from_writer(file);
+
+    // If the file is new, write the dynamically generated header row.
+    if !file_exists {
+        wtr.write_record(&headers)?;
+    }
+
+    // Create the data record by iterating through the dynamic headers.
+    let record: Vec<String> = headers
+        .iter()
+        .map(|header| -> String {
+            match header.as_str() {
+                "m" => m_val.to_string(),
+                "Generation Time" => generation_time.to_string(),
+                // For all other headers, look up the value in the prover_metrics map.
+                _ => prover_metrics
+                    .get(header)
+                    .unwrap_or(&0.0) // Default to 0.0 if a key is somehow missing
+                    .to_string(),
+            }
+        })
+        .collect();
+
+    wtr.write_record(&record)?;
+    wtr.flush()?;
+
+    Ok(())
+}
+
+pub fn print_percentiles(times: &[f64], label: &str, n: usize, m: usize) {
+    let mut sorted_times = times.to_vec();
+    sorted_times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+
+    let p50 = sorted_times[(sorted_times.len() as f64 * 0.50) as usize];
+    let p90 = sorted_times[(sorted_times.len() as f64 * 0.90) as usize];
+    let p95 = sorted_times[(sorted_times.len() as f64 * 0.95) as usize];
+    let p99 = sorted_times[(sorted_times.len() as f64 * 0.99) as usize];
+
+    println!("[n={}, m={}] {} Percentiles:", n, m, label);
+    println!("  50th (median): {:.6}s", p50);
+    println!("  90th:          {:.6}s", p90);
+    println!("  95th:          {:.6}s", p95);
+    println!("  99th:          {:.6}s", p99);
+    println!("  Raw values: {:?}", sorted_times);
+}
+
+fn average_time_metrics(metrics: &[TimeMetrics]) -> TimeMetrics {
+    let len = metrics.len() as f64;
+    TimeMetrics {
+        generation_time: metrics.iter().map(|m| m.generation_time).sum::<f64>() / len,
+        generation_time_avg: metrics.iter().map(|m| m.generation_time_avg).sum::<f64>() / len,
+        generation_time_stdev: metrics.iter().map(|m| m.generation_time_stdev).sum::<f64>() / len,
+        verification_time: metrics.iter().map(|m| m.verification_time).sum::<f64>() / len,
+        verification_time_avg: metrics.iter().map(|m| m.verification_time_avg).sum::<f64>() / len,
+        verification_time_stdev: metrics
+            .iter()
+            .map(|m| m.verification_time_stdev)
+            .sum::<f64>()
+            / len,
+        transmission_time: metrics.iter().map(|m| m.transmission_time).sum::<f64>() / len,
+        total_time: metrics.iter().map(|m| m.total_time).sum::<f64>() / len,
+    }
+}
+
 /// A functional for performing the proving and verification process.
 ///
 /// # Arguments
@@ -114,6 +224,7 @@ fn perform_proving_and_verification<D>(
 ) -> (Metrics, bool) {
     let mut generation_times = Vec::with_capacity(internal_reps);
     let mut verification_times = Vec::with_capacity(internal_reps);
+    let mut additional_metrics_vec: Vec<HashMap<String, f64>> = Vec::new();
 
     let (
         commitments,
@@ -122,15 +233,49 @@ fn perform_proving_and_verification<D>(
         fraction_commitments,
         fraction_proofs,
         fraction_sharded_data,
+        initial_metrics,
     ) = das_scheme.prove(&blobs, &compute_challenge, &ts, data_fraction);
+
+    additional_metrics_vec.push(initial_metrics);
 
     for _ in 0..internal_reps {
         let start_generation = Instant::now();
-        das_scheme.prove(&blobs, &compute_challenge, &ts, data_fraction);
+        let (_, _, _, _, _, _, current_metrics) =
+            das_scheme.prove(&blobs, &compute_challenge, &ts, data_fraction);
         generation_times.push(start_generation.elapsed().as_secs_f64());
+        additional_metrics_vec.push(current_metrics);
     }
 
     let (generation_time_avg, generation_time_stdev) = calculate_stats(&generation_times);
+    print_percentiles(&generation_times, "Generation", blobs.len(), blobs[0].len());
+
+    // Print additional metrics
+    // This block replaces the old println! loop for additional metrics.
+    if !additional_metrics_vec.is_empty() {
+        let mut averaged_metrics: HashMap<String, f64> = HashMap::new();
+        let num_runs = additional_metrics_vec.len() as f64;
+
+        // Average the metrics from all internal repetitions
+        for metrics_map in additional_metrics_vec.iter() {
+            for (key, value) in metrics_map.iter() {
+                *averaged_metrics.entry(key.clone()).or_insert(0.0) += value;
+            }
+        }
+        for value in averaged_metrics.values_mut() {
+            *value /= num_runs;
+        }
+
+        // Write the averaged metrics to the CSV file.
+        println!("Writing prover metrics to CSV...");
+        if let Err(e) = write_prover_metrics_to_csv(
+            "../tex/tumthesis/figuregenerator2/prover_metrics.csv",
+            blobs[0].len(), // This is the 'm' value
+            generation_time_avg,
+            &averaged_metrics,
+        ) {
+            eprintln!("Failed to write to CSV: {}", e);
+        }
+    }
 
     let size_metrics = das_scheme.size_metrics(
         &commitments,
@@ -155,6 +300,12 @@ fn perform_proving_and_verification<D>(
     }
 
     let (verification_time_avg, verification_time_stdev) = calculate_stats(&verification_times);
+    print_percentiles(
+        &verification_times,
+        "Verification",
+        blobs.len(),
+        blobs[0].len(),
+    );
 
     let total_time = generation_time_avg + verification_time_avg;
 
@@ -211,7 +362,14 @@ where
         + Sync,
     A: Send + Sync,
 {
+    assert_eq!(num_runs, 1, "num_runs should be 1 for this benchmark");
     set_current_dir(env!("CARGO_MANIFEST_DIR")).unwrap();
+
+    let prover_metrics_filepath = "../tex/tumthesis/figuregenerator2/prover_metrics.csv";
+    if Path::new(prover_metrics_filepath).exists() {
+        std::fs::remove_file(prover_metrics_filepath).expect("Failed to delete prover_metrics.csv");
+    }
+
     let results = Arc::new(Mutex::new(Vec::new()));
 
     rayon::ThreadPoolBuilder::new()
@@ -221,11 +379,11 @@ where
         .install(|| {
             block_n_list.par_iter().for_each(|&block_n| {
                 let das_scheme = das_scheme_factory();
-                let mut rng = rand::rng();
+                let mut rng = rand::rngs::StdRng::seed_from_u64(42);
 
                 for &block_m in block_m_list {
                     // For expansion factor 2
-                    let ts = generate_kzg_settings(block_m * 2, None);
+                    let ts = generate_kzg_settings(block_m * 2, Some(FsFr::from_u64(42)));
 
                     for data_fraction in data_fraction {
                         let mut runs_metrics = vec![];
@@ -236,8 +394,8 @@ where
                             let (metrics, verified) = prove_verify(&*das_scheme, &blobs, &ts, &auxiliary_data, data_fraction, internal_reps);
 
                             println!(
-                                "nRows: {}, mCols: {}, Generation Time: {:.6}s, Verification Time: {:.6}s, Total Time: {:.6}s, Verified: {verified}, Total Proof Commit: {}B",
-                                block_n, block_m, metrics.time.generation_time, metrics.time.verification_time, metrics.time.total_time, metrics.size.total_size
+                                "nRows: {}, mCols: {}, Generation Time: {:.6}s, Verification Time: {:.6}s, Total Time: {:.6}s, Verified: {}, Total Proof Commit: {}B",
+                                block_n, block_m, metrics.time.generation_time, metrics.time.verification_time, metrics.time.total_time, verified, metrics.size.total_size
                             );
                             size_metrics = Some(metrics.size);
                             runs_metrics.push(metrics.time);
@@ -268,9 +426,10 @@ where
 
 pub fn bench_testing<D: Send + Sync>(das_scheme_factory: fn() -> Box<dyn DASScheme<D>>) {
     let repetition_number: usize = 1;
-    let internal_reps: usize = 100;
+    let internal_reps: usize = 30;
     let data_in_n: &[usize] = &[1];
-    let data_in_m: &[usize] = &[512, 1024, 2048, 4096, 8192, 16384, 32768];
+    let data_in_m: &[usize] = &[512, 1024, 2048, 4096, 8192];
+    // , 16384, 32768
     let data_fractions = [DataFraction::Fixed(768)];
 
     let _ = generate_2d_benchmark_data(

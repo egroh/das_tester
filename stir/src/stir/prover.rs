@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use ark_crypto_primitives::{
     merkle_tree::{Config, MerkleTree},
     sponge::{Absorb, CryptographicSponge},
@@ -122,7 +123,7 @@ where
         )
     }
 
-    fn prove(&self, witness: Witness<F, MerkleConfig>) -> Proof<F, MerkleConfig> {
+    fn prove(&self, witness: Witness<F, MerkleConfig>, metrics: &mut HashMap<String, f64>) -> Proof<F, MerkleConfig> {
         assert!(witness.polynomial.degree() < self.parameters.starting_degree);
 
         let mut sponge = FSConfig::new(&self.parameters.fiat_shamir_config);

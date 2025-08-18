@@ -21,6 +21,7 @@ use crate::schemes::DASScheme;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::g1::FsG1;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
+use std::collections::HashMap;
 use stir::ark_std::test_rng;
 pub type STIRProofPack = FRIGeneralProofPack<StirProof<F, CurrentMerkleConfig>>;
 type StirProverS = StirProverType<F, CurrentMerkleConfig, CurrentSponge>;
@@ -66,8 +67,13 @@ impl DASScheme<STIRProofPack> for STIRScheme {
         _ts: &FsKZGSettings,
         data_fraction: &DataFraction,
     ) -> (
-        Vec<FsG1>, Vec<FsG1>, STIRProofPack,
-        Vec<FsG1>, Vec<FsG1>, STIRProofPack,
+        Vec<FsG1>,
+        Vec<FsG1>,
+        STIRProofPack,
+        Vec<FsG1>,
+        Vec<FsG1>,
+        STIRProofPack,
+        HashMap<String, f64>,
     ) {
         let poly = crate::schemes::fri_das::convert_vec_to_polynomial_global(input_data);
         let num_coeffs = poly.coeffs().len();
@@ -99,8 +105,8 @@ impl DASScheme<STIRProofPack> for STIRScheme {
             _field: std::marker::PhantomData,
         };
 
-        let (full_data_package, fractional_data_package) = fri_core_prove::<StirProverS>(&poly, &stir_fri_params, data_fraction);
-        ( Vec::new(), Vec::new(), full_data_package, Vec::new(), Vec::new(), fractional_data_package )
+        let (full_data_package, fractional_data_package, metrics) = fri_core_prove::<StirProverS>(&poly, &stir_fri_params, data_fraction);
+        ( Vec::new(), Vec::new(), full_data_package, Vec::new(), Vec::new(), fractional_data_package, metrics )
     }
 
     fn verify(&self, _c: Vec<FsG1>, _p: Vec<FsG1>, pack: &STIRProofPack, _cf: &dyn Fn(&[FsFr], &FsG1) -> FsFr, _ts: &FsKZGSettings) -> bool {
