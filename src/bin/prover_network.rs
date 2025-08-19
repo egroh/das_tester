@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use bincode::{config, Decode, Encode};
 use clap::Parser;
-use das_tester::das_executor::{generate_2d_benchmark_data, print_percentiles, write_prover_metrics_to_csv, DataFraction};
+use das_tester::das_executor::{generate_2d_benchmark_data, write_prover_metrics_to_csv, DataFraction};
 use das_tester::network::ControlMessage::ShutdownVerifier;
 use das_tester::network::NetworkMessage::ControlMessage;
 use das_tester::network::{
@@ -67,7 +67,6 @@ fn network_prove_verify<D: Encode + Decode<()>>(
     }
 
     let (generation_time_avg, generation_time_stdev) = calculate_stats(&generation_times);
-    print_percentiles(&generation_times, "Generation", blobs.len(), blobs[0].len());
 
     // Print additional metrics
     // This block replaces the old println! loop for additional metrics.
@@ -85,13 +84,21 @@ fn network_prove_verify<D: Encode + Decode<()>>(
             *value /= num_runs;
         }
 
-        // Write the averaged metrics to the CSV file.
-        println!("Writing prover metrics to CSV...");
+        let generation_times_str = generation_times
+            .iter()
+            .map(|t| t.to_string())
+            .collect::<Vec<String>>()
+            .join(";");
+
+        let scheme_name = das_scheme.name();
         if let Err(e) = write_prover_metrics_to_csv(
-            "../tex/tumthesis/figuregenerator2/prover_metrics.csv",
-            blobs[0].len(), // This is the 'm' value
+            format!("../tex/tumthesis/figuregenerator2/prover_metrics_{scheme_name}.csv").as_str(),
+            blobs.len(),
+            blobs[0].len(),
             generation_time_avg,
             &averaged_metrics,
+            "Generation",
+            Some(&generation_times_str),
         ) {
             eprintln!("Failed to write to CSV: {}", e);
         }
@@ -185,7 +192,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("Connected, starting benchmark");
 
     let data_in_n: &[usize] = &[1];
-    let data_in_m: &[usize] = &[512, 1024, 2048, 4096, 8192, 16384, 32768];
+    let data_in_m: &[usize] = &[1024, 2048, 4096, 8192, 16384];
     let data_fractions = &[DataFraction::Fixed(768)];
 
     let num_runs: usize = 1;

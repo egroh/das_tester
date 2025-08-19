@@ -3,6 +3,7 @@ use bincode::{
     Decode, Encode,
 };
 use kzg::Fr;
+use rand::SeedableRng;
 use std::collections::HashMap;
 use std::iter::Sum;
 use std::ops::Add;
@@ -11,7 +12,6 @@ use stir::ark_crypto_primitives::merkle_tree::Config as ArkMerkleConfig;
 use stir::ark_ff::{PrimeField, Zero};
 use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial, Polynomial};
 use stir::ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
-use stir::ark_std::test_rng;
 use stir::crypto::{
     fields,
     fs::blake3::{default_fs_config, Blake3Config, Sponge as StirSponge},
@@ -321,8 +321,6 @@ pub fn fri_core_prove<ProverImpl: Prover<F, CurrentMerkleConfig, CurrentSponge>>
     HashMap<String, f64>,
 ) {
     let mut metrics = HashMap::new();
-    // This is the single, authoritative timer for the entire operation.
-    let total_time_start = Instant::now();
 
     let prover_new_start = Instant::now();
     let prover = ProverImpl::new(stir_fri_params.clone());
@@ -392,12 +390,6 @@ pub fn fri_core_prove<ProverImpl: Prover<F, CurrentMerkleConfig, CurrentSponge>>
     metrics.insert(
         "pack_construction_time".to_string(),
         pack_construction_start.elapsed().as_secs_f64(),
-    );
-
-    // This metric represents the total wall-clock time and will be used for the sanity check.
-    metrics.insert(
-        "Total Generation Time".to_string(),
-        total_time_start.elapsed().as_secs_f64(),
     );
 
     (full_data_package, fractional_data_package, metrics)
@@ -495,8 +487,10 @@ impl DASScheme<FRIProofPack> for FRIScheme {
             .unwrap_or(1)
             .max(1);
 
-        let (leaf_hash_params, two_to_one_params) =
-            stir_merkle_sha3::default_config::<F>(&mut test_rng(), self.fri_folding_factor);
+        let (leaf_hash_params, two_to_one_params) = stir_merkle_sha3::default_config::<F>(
+            &mut rand::rngs::StdRng::seed_from_u64(42),
+            self.fri_folding_factor,
+        );
 
         let stir_fri_params = StirParameters {
             security_level: self.security_level,

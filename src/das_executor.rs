@@ -1,13 +1,9 @@
-use csv::Writer;
-use rand::{Rng, SeedableRng};
+use rand::{Rng, RngCore, SeedableRng};
 use std::collections::HashMap;
 use std::env::set_current_dir;
 use std::fs::File;
-use std::fs::OpenOptions;
 use std::io::Read;
-use std::path::Path;
 use std::time::Instant;
-use stir::ark_std::rand::RngCore;
 
 use crate::schemes::eip_4844_var::{
     bytes_to_blob, compute_challenge, load_trusted_setup_rust, load_trusted_setup_string,
@@ -17,7 +13,7 @@ use crate::schemes::DASScheme;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
 
-use crate::csv_writer::{write_results_to_csv, write_single_result_to_csv};
+pub use crate::csv_writer::{write_prover_metrics_to_csv, write_single_result_to_csv};
 use crate::network::{Metrics, SizeMetrics, TimeMetrics};
 use kzg::{FFTSettings, Fr, G1Mul, G2Mul, KZGSettings};
 use rayon::iter::IntoParallelRefIterator;
@@ -27,7 +23,6 @@ use rust_kzg_blst::types::fft_settings::FsFFTSettings;
 use rust_kzg_blst::types::g1::FsG1;
 use rust_kzg_blst::types::g2::FsG2;
 use std::sync::{Arc, Mutex};
-use stir::ark_std::test_rng;
 
 #[derive(Debug, Clone, Copy)]
 pub enum DataFraction {
@@ -97,94 +92,6 @@ fn calculate_stats(times: &[f64]) -> (f64, f64) {
     (mean, std_dev)
 }
 
-/// Writes a header and a single record of prover metrics to a CSV file dynamically.
-///
-/// This function discovers metric names from the HashMap keys at runtime. It creates
-/// the file and writes the header if it doesn't exist, then appends the new data row.
-/// Note: For consistent columns, it's best to delete the CSV file before a new
-/// benchmark suite is run.
-///
-/// # Arguments
-///
-/// * `filename` - The path to the output CSV file.
-/// * `m_val` - The 'm' value for the current benchmark run.
-/// * `generation_time` - The total generation time for the run.
-/// * `prover_metrics` - A HashMap containing the detailed prover breakdown metrics.
-///
-/// # Returns
-///
-/// A Result indicating success or an I/O or CSV writing error.
-pub fn write_prover_metrics_to_csv(
-    filename: &str,
-    m_val: usize,
-    generation_time: f64,
-    prover_metrics: &HashMap<String, f64>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    // --- DYNAMIC HEADER GENERATION ---
-    // 1. Get all metric names (keys) from the HashMap.
-    let mut metric_headers: Vec<&String> = prover_metrics.keys().collect();
-    // 2. Sort them alphabetically for a consistent column order.
-    metric_headers.sort();
-
-    // 3. Create the full, ordered list of headers.
-    let mut headers = vec!["m".to_string(), "Generation Time".to_string()];
-    headers.extend(metric_headers.into_iter().cloned());
-    // --- END DYNAMIC HEADER GENERATION ---
-
-    let file_exists = Path::new(filename).exists();
-
-    let file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .append(true)
-        .open(filename)?;
-
-    let mut wtr = Writer::from_writer(file);
-
-    // If the file is new, write the dynamically generated header row.
-    if !file_exists {
-        wtr.write_record(&headers)?;
-    }
-
-    // Create the data record by iterating through the dynamic headers.
-    let record: Vec<String> = headers
-        .iter()
-        .map(|header| -> String {
-            match header.as_str() {
-                "m" => m_val.to_string(),
-                "Generation Time" => generation_time.to_string(),
-                // For all other headers, look up the value in the prover_metrics map.
-                _ => prover_metrics
-                    .get(header)
-                    .unwrap_or(&0.0) // Default to 0.0 if a key is somehow missing
-                    .to_string(),
-            }
-        })
-        .collect();
-
-    wtr.write_record(&record)?;
-    wtr.flush()?;
-
-    Ok(())
-}
-
-pub fn print_percentiles(times: &[f64], label: &str, n: usize, m: usize) {
-    let mut sorted_times = times.to_vec();
-    sorted_times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-
-    let p50 = sorted_times[(sorted_times.len() as f64 * 0.50) as usize];
-    let p90 = sorted_times[(sorted_times.len() as f64 * 0.90) as usize];
-    let p95 = sorted_times[(sorted_times.len() as f64 * 0.95) as usize];
-    let p99 = sorted_times[(sorted_times.len() as f64 * 0.99) as usize];
-
-    println!("[n={}, m={}] {} Percentiles:", n, m, label);
-    println!("  50th (median): {:.6}s", p50);
-    println!("  90th:          {:.6}s", p90);
-    println!("  95th:          {:.6}s", p95);
-    println!("  99th:          {:.6}s", p99);
-    println!("  Raw values: {:?}", sorted_times);
-}
-
 fn average_time_metrics(metrics: &[TimeMetrics]) -> TimeMetrics {
     let len = metrics.len() as f64;
     TimeMetrics {
@@ -247,15 +154,11 @@ fn perform_proving_and_verification<D>(
     }
 
     let (generation_time_avg, generation_time_stdev) = calculate_stats(&generation_times);
-    print_percentiles(&generation_times, "Generation", blobs.len(), blobs[0].len());
 
-    // Print additional metrics
-    // This block replaces the old println! loop for additional metrics.
     if !additional_metrics_vec.is_empty() {
         let mut averaged_metrics: HashMap<String, f64> = HashMap::new();
         let num_runs = additional_metrics_vec.len() as f64;
 
-        // Average the metrics from all internal repetitions
         for metrics_map in additional_metrics_vec.iter() {
             for (key, value) in metrics_map.iter() {
                 *averaged_metrics.entry(key.clone()).or_insert(0.0) += value;
@@ -265,13 +168,21 @@ fn perform_proving_and_verification<D>(
             *value /= num_runs;
         }
 
-        // Write the averaged metrics to the CSV file.
-        println!("Writing prover metrics to CSV...");
+        let generation_times_str = generation_times
+            .iter()
+            .map(|t| t.to_string())
+            .collect::<Vec<String>>()
+            .join(";");
+
+        let scheme_name = das_scheme.name();
         if let Err(e) = write_prover_metrics_to_csv(
-            "../tex/tumthesis/figuregenerator2/prover_metrics.csv",
-            blobs[0].len(), // This is the 'm' value
+            format!("../tex/tumthesis/figuregenerator2/prover_metrics_{scheme_name}.csv").as_str(),
+            blobs.len(),
+            blobs[0].len(),
             generation_time_avg,
             &averaged_metrics,
+            "Generation",
+            Some(&generation_times_str),
         ) {
             eprintln!("Failed to write to CSV: {}", e);
         }
@@ -300,12 +211,24 @@ fn perform_proving_and_verification<D>(
     }
 
     let (verification_time_avg, verification_time_stdev) = calculate_stats(&verification_times);
-    print_percentiles(
-        &verification_times,
-        "Verification",
+
+    let verification_times_str = verification_times
+        .iter()
+        .map(|t| t.to_string())
+        .collect::<Vec<String>>()
+        .join(";");
+
+    if let Err(e) = write_prover_metrics_to_csv(
+        "../tex/tumthesis/figuregenerator2/prover_metrics.csv",
         blobs.len(),
         blobs[0].len(),
-    );
+        0.0,
+        &HashMap::new(),
+        "Verification",
+        Some(&verification_times_str),
+    ) {
+        eprintln!("Failed to write raw times to CSV: {}", e);
+    }
 
     let total_time = generation_time_avg + verification_time_avg;
 
@@ -365,15 +288,10 @@ where
     assert_eq!(num_runs, 1, "num_runs should be 1 for this benchmark");
     set_current_dir(env!("CARGO_MANIFEST_DIR")).unwrap();
 
-    let prover_metrics_filepath = "../tex/tumthesis/figuregenerator2/prover_metrics.csv";
-    if Path::new(prover_metrics_filepath).exists() {
-        std::fs::remove_file(prover_metrics_filepath).expect("Failed to delete prover_metrics.csv");
-    }
-
     let results = Arc::new(Mutex::new(Vec::new()));
 
     rayon::ThreadPoolBuilder::new()
-        .num_threads(1) // Could multithread here for faster execution
+        .num_threads(1)
         .build()
         .unwrap()
         .install(|| {
@@ -382,7 +300,6 @@ where
                 let mut rng = rand::rngs::StdRng::seed_from_u64(42);
 
                 for &block_m in block_m_list {
-                    // For expansion factor 2
                     let ts = generate_kzg_settings(block_m * 2, Some(FsFr::from_u64(42)));
 
                     for data_fraction in data_fraction {
@@ -391,28 +308,40 @@ where
                         for _ in 0..num_runs {
                             let blobs = generate_blobs(block_n, block_m, &mut rng);
 
-                            let (metrics, verified) = prove_verify(&*das_scheme, &blobs, &ts, &auxiliary_data, data_fraction, internal_reps);
+                            let (metrics, verified) = prove_verify(
+                                &*das_scheme,
+                                &blobs,
+                                &ts,
+                                &auxiliary_data,
+                                data_fraction,
+                                internal_reps,
+                            );
 
                             println!(
-                                "nRows: {}, mCols: {}, Generation Time: {:.6}s, Verification Time: {:.6}s, Total Time: {:.6}s, Verified: {}, Total Proof Commit: {}B",
-                                block_n, block_m, metrics.time.generation_time, metrics.time.verification_time, metrics.time.total_time, verified, metrics.size.total_size
+                                "nRows: {}, mCols: {}, Verified: {}, Total Proof Commit: {}B",
+                                block_n, block_m, verified, metrics.size.total_size
                             );
                             size_metrics = Some(metrics.size);
                             runs_metrics.push(metrics.time);
                         }
-                        // The metrics are already calculated in the prove_verify function
                         let time_metrics = runs_metrics.get(0).unwrap().clone();
-                        results.lock().unwrap().push((block_n, block_m, time_metrics.clone(), size_metrics.clone().unwrap()));
+                        results.lock().unwrap().push((
+                            block_n,
+                            block_m,
+                            time_metrics.clone(),
+                            size_metrics.clone().unwrap(),
+                        ));
 
                         let algorithm_name = das_scheme.name();
                         write_single_result_to_csv(
-                            "benchmark_0.csv",
+                            "../tex/tumthesis/figuregenerator2/benchmark",
                             algorithm_name,
                             block_n,
                             block_m,
                             &time_metrics,
                             &size_metrics.unwrap(),
-                        ).expect("Failed to write single result to CSV");
+                        )
+                        .expect("Failed to write single result to CSV");
                     }
                 }
             });
@@ -475,7 +404,7 @@ pub fn generate_kzg_settings(n: usize, tau: Option<FsFr>) -> FsKZGSettings {
 
     // ---------- choose τ ------------------------------------------------------
     let tau = tau.unwrap_or_else(|| {
-        let mut rng = test_rng();
+        let mut rng = rand::rngs::StdRng::seed_from_u64(42);
         let mut bytes = [0u8; 32];
         rng.fill_bytes(&mut bytes);
         bytes[0] &= 0x7F; // force into the lower half (< 2^255)

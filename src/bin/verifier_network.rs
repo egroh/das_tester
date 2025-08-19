@@ -45,7 +45,7 @@ async fn handle_connection<S: bincode::Decode<()>>(
     ts: FsKZGSettings,
     das_scheme_factory: fn() -> Box<dyn DASScheme<S>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let internal_reps = 100;
+    let internal_reps = 1000;
     loop {
         match receive_message(&mut stream).await? {
             NetworkMessage::ProofPackage(package) => {
@@ -90,10 +90,6 @@ async fn handle_connection<S: bincode::Decode<()>>(
                     NetworkMessage::VerifierMetrics(verifier_metrics),
                 )
                 .await?;
-                println!(
-                    "Verified: {}, Time: {:.2}s",
-                    verified, verification_time_avg
-                );
             }
             NetworkMessage::ControlMessage(control) => match control {
                 ControlMessage::CloseConnection => {

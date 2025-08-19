@@ -1,8 +1,10 @@
+use std::collections::HashMap;
 use std::error::Error;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use chrono::Utc;
+use csv::Writer;
 use crate::network::{SizeMetrics, TimeMetrics};
 
 /// The expected CSV header format.
@@ -29,37 +31,39 @@ fraction_total_size,fraction_commit_size,fraction_proof_size,fraction_sharded_si
 /// # Errors
 ///
 /// Returns an error if file operations fail.
-pub fn write_results_to_csv(
-    base_filename: &str,
-    algorithm: &str,
-    sorted_results: &Vec<(usize, usize, TimeMetrics, SizeMetrics)>,
-) -> Result<(), Box<dyn Error>> {
-    let filename = find_existing_valid_filename(base_filename).unwrap_or_else(|| get_next_available_filename(base_filename));
-
-    for (data_in_n, data_in_m, time_metrics, size_metrics) in sorted_results {
-        write_single_result_to_csv(&filename, algorithm, *data_in_n, *data_in_m, time_metrics, size_metrics)?;
-    }
-
-    println!("Results successfully written to {}", filename);
-    Ok(())
-}
-
+/// Writes a single benchmark result to a CSV file.
+///
+/// This function manages a continuous log file (`benchmark_0.csv`, `benchmark_1.csv`, etc.).
+/// It finds the latest valid file and appends the new result. If no valid file is found,
+/// it creates a new one with a header.
+///
+/// # Arguments
+///
+/// * `base_filename` - The base name for the log file (e.g., "benchmark").
+/// * `algorithm` - The name of the algorithm being benchmarked.
+/// * `data_in_n` - The first dimension of the input data size (e.g., number of blobs).
+/// * `data_in_m` - The second dimension of the input data size (e.g., elements per blob).
+/// * `time_metrics` - A struct containing the timing results.
+/// * `size_metrics` - A struct containing the size results.
+///
+/// # Errors
+///
+/// Returns an error if file I/O fails.
 pub fn write_single_result_to_csv(
-    filename: &str,
+    base_filename: &str,
     algorithm: &str,
     data_in_n: usize,
     data_in_m: usize,
     time_metrics: &TimeMetrics,
     size_metrics: &SizeMetrics,
 ) -> Result<(), Box<dyn Error>> {
+    let filename = find_existing_valid_filename(base_filename).unwrap_or_else(|| get_next_available_filename(base_filename));
     let path = Path::new(&filename);
     let mut file;
 
     if path.exists() {
-        // Open existing file in append mode
         file = OpenOptions::new().append(true).open(&filename)?;
     } else {
-        // Create new file and write header
         file = File::create(&filename)?;
         writeln!(file, "{}", CSV_HEADER)?;
     }
@@ -162,4 +166,96 @@ fn get_existing_header(filename: &str) -> Result<String, Box<dyn Error>> {
     let mut first_line = String::new();
     reader.read_line(&mut first_line)?;
     Ok(first_line.trim().to_string()) // Trim newline characters
+}
+
+/// Writes a header and a single record of prover metrics to a CSV file dynamically.
+///
+/// This function discovers metric names from the HashMap keys at runtime. It creates
+/// the file and writes the header if it doesn't exist, then appends the new data row.
+/// Note: For consistent columns, it's best to delete the CSV file before a new
+/// benchmark suite is run.
+///
+/// # Arguments
+///
+/// * `filename` - The path to the output CSV file.
+/// * `m_val` - The 'm' value for the current benchmark run.
+/// * `generation_time` - The total generation time for the run.
+/// * `prover_metrics` - A HashMap containing the detailed prover breakdown metrics.
+///
+/// # Returns
+///
+/// A Result indicating success or an I/O or CSV writing error.
+pub fn write_prover_metrics_to_csv(
+    filename: &str,
+    n_val: usize,
+    m_val: usize,
+    generation_time: f64,
+    prover_metrics: &HashMap<String, f64>,
+    label: &str,
+    raw_times: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut metric_headers: Vec<&String> = prover_metrics.keys().collect();
+    metric_headers.sort();
+
+    let mut headers = vec!["n".to_string(), "m".to_string(), "label".to_string(), "Generation Time".to_string()];
+    if raw_times.is_some() {
+        headers.push("raw_times".to_string());
+    }
+    headers.extend(metric_headers.into_iter().cloned());
+
+    let file_exists = Path::new(filename).exists();
+
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .append(true)
+        .open(filename)?;
+
+    let mut wtr = Writer::from_writer(file);
+
+    if !file_exists {
+        wtr.write_record(&headers)?;
+    }
+
+    let mut record = Vec::new();
+    for header in &headers {
+        let value = match header.as_str() {
+            "n" => n_val.to_string(),
+            "m" => m_val.to_string(),
+            "label" => label.to_string(),
+            "Generation Time" => generation_time.to_string(),
+            "raw_times" => raw_times.unwrap_or("").to_string(),
+            _ => prover_metrics.get(header).map(|v| v.to_string()).unwrap_or_default(),
+        };
+        record.push(value);
+    }
+    wtr.write_record(&record)?;
+    
+    wtr.flush()?;
+
+    Ok(())
+}
+pub fn write_raw_times_to_csv(
+    base_filename: &str,
+    n: usize,
+    m: usize,
+    label: &str,
+    times: &[f64],
+) -> Result<(), Box<dyn Error>> {
+    let filename = format!("{}_raw_times.csv", base_filename);
+    let path = Path::new(&filename);
+    let mut file;
+
+    if path.exists() {
+        file = OpenOptions::new().append(true).open(&filename)?;
+    } else {
+        file = File::create(&filename)?;
+        writeln!(file, "n,m,label,time")?;
+    }
+
+    for &time in times {
+        writeln!(file, "{},{},{},{:.6}", n, m, label, time)?;
+    }
+
+    Ok(())
 }

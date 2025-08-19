@@ -126,11 +126,15 @@ where
     fn prove(&self, witness: Witness<F, MerkleConfig>, metrics: &mut HashMap<String, f64>) -> Proof<F, MerkleConfig> {
         assert!(witness.polynomial.degree() < self.parameters.starting_degree);
 
+        let sponge_init_time = std::time::Instant::now();
         let mut sponge = FSConfig::new(&self.parameters.fiat_shamir_config);
         // TODO: Add parameters to FS
         sponge.absorb(&witness.merkle_tree.root());
+        metrics.insert("prove_sponge_init".to_string(), sponge_init_time.elapsed().as_secs_f64());
+
         let folding_randomness = sponge.squeeze_field_elements(1)[0];
 
+        let initial_witness_ext_time = std::time::Instant::now();
         let mut witness = WitnessExtended {
             domain: witness.domain,
             polynomial: witness.polynomial,
@@ -139,42 +143,53 @@ where
             num_round: 0,
             folding_randomness,
         };
+        metrics.insert("prove_initial_witness_ext".to_string(), initial_witness_ext_time.elapsed().as_secs_f64());
 
         let mut round_proofs = vec![];
-        for _ in 0..self.parameters.num_rounds {
-            let (new_witness, round_proof) = self.round(&mut sponge, &witness);
+        for round in 0..self.parameters.num_rounds {
+            let (new_witness, round_proof) = self.round(&mut sponge, &witness, metrics, round);
             witness = new_witness;
             round_proofs.push(round_proof);
         }
 
+        let final_poly_fold_time = std::time::Instant::now();
         let final_polynomial = poly_utils::folding::poly_fold(
             &witness.polynomial,
             self.parameters.folding_factor,
             witness.folding_randomness,
         );
+        metrics.insert("prove_final_poly_fold".to_string(), final_poly_fold_time.elapsed().as_secs_f64());
 
+        let final_query_prep_time = std::time::Instant::now();
         let final_repetitions = self.parameters.repetitions[self.parameters.num_rounds];
         let scaling_factor = witness.domain.size() / self.parameters.folding_factor;
         let final_randomness_indexes = utils::dedup(
             (0..final_repetitions).map(|_| utils::squeeze_integer(&mut sponge, scaling_factor)),
         );
+        metrics.insert("prove_final_query_prep".to_string(), final_query_prep_time.elapsed().as_secs_f64());
 
+        let final_query_ans_time = std::time::Instant::now();
         let queries_to_final_ans: Vec<_> = final_randomness_indexes
             .iter()
             .map(|index| witness.folded_evals[*index].clone())
             .collect();
+        metrics.insert("prove_final_query_ans".to_string(), final_query_ans_time.elapsed().as_secs_f64());
 
+        let final_query_proof_time = std::time::Instant::now();
         let queries_to_final_proof = witness
             .merkle_tree
             .generate_multi_proof(final_randomness_indexes)
             .unwrap();
+        metrics.insert("prove_final_query_proof".to_string(), final_query_proof_time.elapsed().as_secs_f64());
 
         let queries_to_final = (queries_to_final_ans, queries_to_final_proof);
 
+        let pow_time = std::time::Instant::now();
         let pow_nonce = utils::proof_of_work(
             &mut sponge,
             self.parameters.pow_bits[self.parameters.num_rounds],
         );
+        metrics.insert("prove_pow".to_string(), pow_time.elapsed().as_secs_f64());
 
         Proof {
             round_proofs,
@@ -208,33 +223,49 @@ where
         &self,
         sponge: &mut impl CryptographicSponge,
         witness: &WitnessExtended<F, MerkleConfig>,
+        metrics: &mut HashMap<String, f64>,
+        round_num: usize,
     ) -> (
         WitnessExtended<F, MerkleConfig>,
         RoundProof<F, MerkleConfig>,
     ) {
+        let poly_fold_time = std::time::Instant::now();
         let g_poly = poly_utils::folding::poly_fold(
             &witness.polynomial,
             self.parameters.folding_factor,
             witness.folding_randomness,
         );
+        metrics.insert(format!("round_{}_poly_fold", round_num), poly_fold_time.elapsed().as_secs_f64());
 
+        let domain_scale_time = std::time::Instant::now();
         // TODO: For now, I am FFTing
         let g_domain = witness.domain.scale_offset(2);
+        metrics.insert(format!("round_{}_domain_scale", round_num), domain_scale_time.elapsed().as_secs_f64());
+
+        let eval_time = std::time::Instant::now();
         let g_evaluations = g_poly
             .evaluate_over_domain_by_ref(g_domain.backing_domain)
             .evals;
+        metrics.insert(format!("round_{}_eval", round_num), eval_time.elapsed().as_secs_f64());
 
+        let stack_eval_time = std::time::Instant::now();
         let g_folded_evaluations =
             utils::stack_evaluations(g_evaluations, self.parameters.folding_factor);
+        metrics.insert(format!("round_{}_stack_eval", round_num), stack_eval_time.elapsed().as_secs_f64());
+
+        let merkle_build_time = std::time::Instant::now();
         let g_merkle = MerkleTree::<MerkleConfig>::new(
             &self.parameters.leaf_hash_params,
             &self.parameters.two_to_one_params,
             &g_folded_evaluations,
         )
         .unwrap();
+        metrics.insert(format!("round_{}_merkle_build", round_num), merkle_build_time.elapsed().as_secs_f64());
+
         let g_root = g_merkle.root();
         sponge.absorb(&g_root);
 
+        let ood_sample_time = std::time::Instant::now();
         // Out of domain sample
         let ood_randomness = sponge.squeeze_field_elements(self.parameters.ood_samples);
         let betas: Vec<F> = ood_randomness
@@ -242,6 +273,7 @@ where
             .map(|alpha| g_poly.evaluate(alpha))
             .collect();
         sponge.absorb(&betas);
+        metrics.insert(format!("round_{}_ood_sample", round_num), ood_sample_time.elapsed().as_secs_f64());
 
         // Proximity generator
         let comb_randomness: F = sponge.squeeze_field_elements(1)[0];
@@ -249,31 +281,40 @@ where
         // Folding randomness for next round
         let folding_randomness = sponge.squeeze_field_elements(1)[0];
 
+        let index_gen_time = std::time::Instant::now();
         // Sample the indexes of L^k that we are going to use for querying the previous Merkle tree
         let scaling_factor = witness.domain.size() / self.parameters.folding_factor;
         let num_repetitions = self.parameters.repetitions[witness.num_round];
         let stir_randomness_indexes = utils::dedup(
             (0..num_repetitions).map(|_| utils::squeeze_integer(sponge, scaling_factor)),
         );
+        metrics.insert(format!("round_{}_index_gen", round_num), index_gen_time.elapsed().as_secs_f64());
 
+        let pow_time = std::time::Instant::now();
         let pow_nonce = utils::proof_of_work(sponge, self.parameters.pow_bits[witness.num_round]);
+        metrics.insert(format!("round_{}_pow", round_num), pow_time.elapsed().as_secs_f64());
 
         // Not used
         let _shake_randomness: F = sponge.squeeze_field_elements(1)[0];
 
+        let prev_ans_time = std::time::Instant::now();
         // The verifier queries the previous oracle at the indexes of L^k (reading the
         // corresponding evals)
         let queries_to_prev_ans: Vec<_> = stir_randomness_indexes
             .iter()
             .map(|&index| witness.folded_evals[index].clone())
             .collect();
+        metrics.insert(format!("round_{}_prev_ans", round_num), prev_ans_time.elapsed().as_secs_f64());
 
+        let prev_proof_time = std::time::Instant::now();
         let queries_to_prev_proof = witness
             .merkle_tree
             .generate_multi_proof(stir_randomness_indexes.clone())
             .unwrap();
+        metrics.insert(format!("round_{}_prev_proof", round_num), prev_proof_time.elapsed().as_secs_f64());
         let queries_to_prev = (queries_to_prev_ans, queries_to_prev_proof);
 
+        let witness_update_time = std::time::Instant::now();
         // Here, we update the witness
         // First, compute the set of points we are actually going to query at
         let stir_randomness: Vec<_> = stir_randomness_indexes
@@ -328,6 +369,7 @@ where
         );
 
         let witness_polynomial = &quotient_polynomial * &scaling_polynomial;
+        metrics.insert(format!("round_{}_witness_update", round_num), witness_update_time.elapsed().as_secs_f64());
 
         (
             WitnessExtended {
