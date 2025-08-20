@@ -14,6 +14,7 @@ pub use serialization::{constants, types::*};
 /// TrustedSetup contains the Structured Reference String(SRS)
 /// needed to make and verify proofs.
 pub use trusted_setup::TrustedSetup;
+pub use trusted_setup::generate_insecure_trusted_setup;
 
 /// `CellIndex` is reference to the coset/set of points that were used to create that Cell,
 /// on a particular polynomial, f(x).

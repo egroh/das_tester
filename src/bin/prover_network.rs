@@ -17,6 +17,7 @@ use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use rust_eth_kzg::constants::FIELD_ELEMENTS_PER_BLOB;
 use tokio::net::TcpStream;
 use tokio::runtime::Runtime;
 
@@ -192,7 +193,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("Connected, starting benchmark");
 
     let data_in_n: &[usize] = &[1];
-    let data_in_m: &[usize] = &[1024, 2048, 4096, 8192, 16384];
+    let data_in_m: &[usize] = &[FIELD_ELEMENTS_PER_BLOB];
+//    let data_in_m: &[usize] = &[1024, 2048, 4096, 8192, 16384];
     let data_fractions = &[DataFraction::Fixed(512)];
 
     let num_runs: usize = 1;

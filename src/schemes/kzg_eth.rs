@@ -9,16 +9,13 @@ use bincode::{Decode, Encode};
 use kzg::Fr;
 use rust_eth_kzg::{
     constants::{
-        BYTES_PER_BLOB, BYTES_PER_CELL, BYTES_PER_COMMITMENT, BYTES_PER_PROOF,
-        CELLS_PER_EXT_BLOB, FIELD_ELEMENTS_PER_BLOB,
+        BYTES_PER_BLOB, BYTES_PER_CELL, BYTES_PER_COMMITMENT, BYTES_PER_PROOF, CELLS_PER_EXT_BLOB,
+        FIELD_ELEMENTS_PER_BLOB,
     },
-    Cell, CellRef, DASContext, KZGCommitment, KZGProof, Scalar,
+    generate_insecure_trusted_setup, Cell, CellRef, DASContext, KZGCommitment, KZGProof, Scalar,
+    UsePrecomp,
 };
-use rust_kzg_blst::types::{
-    fr::FsFr,
-    g1::FsG1,
-    kzg_settings::FsKZGSettings,
-};
+use rust_kzg_blst::types::{fr::FsFr, g1::FsG1, kzg_settings::FsKZGSettings};
 use std::collections::HashMap;
 use std::time::Instant;
 // --- Helper Functions ---
@@ -72,8 +69,9 @@ pub struct KZG7594Eth {
 
 impl KZG7594Eth {
     pub fn new() -> Self {
+        let setup = generate_insecure_trusted_setup(FIELD_ELEMENTS_PER_BLOB, 65);
         Self {
-            ctx: DASContext::default(),
+            ctx: DASContext::new(&setup, UsePrecomp::No),
         }
     }
 }
@@ -133,7 +131,6 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
         // this will include all original data plus the new padding.
         let eth_blobs: Vec<_> = scalars.chunks(FIELD_ELEMENTS_PER_BLOB).collect();
 
-
         // 2. Initialize vectors to store all generated artifacts.
         let mut all_commitments = Vec::new();
         let mut all_cell_commitment_indices = Vec::new();
@@ -141,24 +138,25 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
         let mut all_cells: Vec<Box<Cell>> = Vec::new();
         let mut all_proofs = Vec::new();
 
-        metrics.insert("data_preparation".to_string(), data_prep_time.elapsed().as_secs_f64());
+        metrics.insert(
+            "data_preparation".to_string(),
+            data_prep_time.elapsed().as_secs_f64(),
+        );
 
         // 3. Process each blob to generate its commitment, cells, and proofs.
         for (blob_idx, blob_scalars) in eth_blobs.iter().enumerate() {
-            let blob_bytes: Vec<u8> = blob_scalars
-                .iter()
-                .flat_map(|s| s.to_bytes_be())
-                .collect();
+            let blob_bytes: Vec<u8> = blob_scalars.iter().flat_map(|s| s.to_bytes_be()).collect();
             let blob_bytes_arr: [u8; BYTES_PER_BLOB] =
                 blob_bytes.try_into().expect("Blob size is incorrect");
 
             // Generate the commitment and the full set of cells and proofs for the blob.
-            let commitment = self.ctx
+            let commitment = self
+                .ctx
                 .blob_to_kzg_commitment(&blob_bytes_arr, &mut metrics)
                 .expect("Failed to create commitment");
-            
 
-            let (cells, proofs) = self.ctx
+            let (cells, proofs) = self
+                .ctx
                 .compute_cells_and_kzg_proofs(&blob_bytes_arr, &mut metrics)
                 .expect("Failed to compute cells and proofs");
 
@@ -173,9 +171,10 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
                 all_cell_commitment_indices.push(blob_idx as u64);
                 all_cell_indices.push(cell_idx as u64);
             }
-            *metrics.entry("artifact_storage".to_string()).or_insert(0.0) += artifact_storage_time.elapsed().as_secs_f64();
+            *metrics.entry("artifact_storage".to_string()).or_insert(0.0) +=
+                artifact_storage_time.elapsed().as_secs_f64();
         }
-        
+
         let packaging_time = Instant::now();
         // 4. Assemble the full proof package.
         let full_pack = KZG7594EthProofPack {
@@ -195,12 +194,16 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
 
         let fractional_pack = KZG7594EthProofPack {
             commitments: all_commitments, // Verifier needs all unique commitments.
-            cell_commitment_indices: full_pack.cell_commitment_indices[..num_fractional_cells].to_vec(),
+            cell_commitment_indices: full_pack.cell_commitment_indices[..num_fractional_cells]
+                .to_vec(),
             cell_indices: full_pack.cell_indices[..num_fractional_cells].to_vec(),
             cells: full_pack.cells[..num_fractional_cells].to_vec(),
             proofs: full_pack.proofs[..num_fractional_cells].to_vec(),
         };
-        metrics.insert("packaging".to_string(), packaging_time.elapsed().as_secs_f64());
+        metrics.insert(
+            "packaging".to_string(),
+            packaging_time.elapsed().as_secs_f64(),
+        );
 
         // The DASScheme trait requires returning Vec<FsG1>, but this scheme's artifacts are
         // byte-based and stored in the pack, so we return empty vectors.

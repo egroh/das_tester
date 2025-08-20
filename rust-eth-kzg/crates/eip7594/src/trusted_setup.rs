@@ -1,5 +1,6 @@
 use kzg_multi_open::{commit_key::CommitKey, verification_key::VerificationKey};
 pub use trusted_setup::TrustedSetup;
+pub use trusted_setup::generate_insecure_trusted_setup;
 
 use crate::constants::{FIELD_ELEMENTS_PER_BLOB, FIELD_ELEMENTS_PER_CELL};
 

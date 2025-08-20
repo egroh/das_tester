@@ -1,4 +1,5 @@
-use bls12_381::{G1Point, G2Point};
+use bls12_381::{G1Point, G1Projective, G2Point, G2Projective, Scalar};
+use bls12_381::group::{Curve, Group};
 use serde::Deserialize;
 use serialization::trusted_setup::{deserialize_g1_points, deserialize_g2_points, SubgroupCheck};
 
@@ -122,6 +123,43 @@ impl TrustedSetup {
         trusted_setup.to_trusted_setup_unchecked()
     }
 }
+
+/// Generates an insecure "powers-of-tau" trusted setup directly in memory.
+///
+/// This is suitable for testing and development purposes ONLY.
+///
+/// # Arguments
+/// * `g1_len` - The number of G1 points to generate (for polynomials up to degree g1_len - 1).
+/// * `g2_len` - The number of G2 points to generate.
+///
+/// # Returns
+/// An instance of `TrustedSetup` containing the generated points.
+pub fn generate_insecure_trusted_setup(g1_len: usize, g2_len: usize) -> TrustedSetup {
+    // The "secret" for our insecure setup. DO NOT use for production.
+    let secret = Scalar::from(1337);
+
+    // Generate G1 points: [1]G1, [s]G1, [s^2]G1, ...
+    let mut g1_points = Vec::with_capacity(g1_len);
+    let mut current_g1 = G1Projective::generator();
+    for _ in 0..g1_len {
+        g1_points.push(current_g1.to_affine());
+        current_g1 *= secret;
+    }
+
+    // Generate G2 points: [1]G2, [s]G2, [s^2]G2, ...
+    let mut g2_points = Vec::with_capacity(g2_len);
+    let mut current_g2 = G2Projective::generator();
+    for _ in 0..g2_len {
+        g2_points.push(current_g2.to_affine());
+        current_g2 *= secret;
+    }
+
+    TrustedSetup {
+        g1_monomial: g1_points,
+        g2_monomial: g2_points,
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
