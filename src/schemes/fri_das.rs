@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::iter::Sum;
 use std::ops::Add;
 use std::time::Instant;
+use rust_eth_kzg::constants::BYTES_PER_FIELD_ELEMENT;
 use stir::ark_crypto_primitives::merkle_tree::Config as ArkMerkleConfig;
 use stir::ark_ff::{PrimeField, Zero};
 use stir::ark_poly::{univariate::DensePolynomial, DenseUVPolynomial, Polynomial};
@@ -355,8 +356,20 @@ pub fn fri_core_prove<ProverImpl: Prover<F, CurrentMerkleConfig, CurrentSponge>>
         merkle_range_proof_for_sampled_leaves: Some(merkle_range_proof_for_all_leaves),
         stir_fri_params: stir_fri_params.clone(),
     };
-    let num_leaves_for_fraction = data_fraction
-        .calculate(total_merkle_leaves_full)
+
+    // Calculate the actual size of a single Merkle leaf in bytes.
+    // Each leaf contains 'fri_folding_factor' field elements, and each field element is BYTES_PER_FIELD_ELEMENT.
+    let bytes_per_leaf = stir_fri_params.folding_factor * BYTES_PER_FIELD_ELEMENT;
+    // Calculate the total size of all sharded data in bytes.
+    let total_sharded_bytes = total_merkle_leaves_full * bytes_per_leaf;
+    // Determine the number of bytes for the fractional sample based on the total sharded bytes.
+    let num_fractional_bytes = data_fraction.calculate(total_sharded_bytes);
+
+    // Convert the fractional byte count back to a number of leaves.
+    // We round up to ensure that the requested byte amount is at least covered.
+    let num_leaves_for_fraction = (num_fractional_bytes + bytes_per_leaf - 1) / bytes_per_leaf;
+    // Ensure the number of leaves is within valid bounds (at least 1, and not more than total).
+    let num_leaves_for_fraction = num_leaves_for_fraction
         .min(total_merkle_leaves_full)
         .max(1);
     let contiguous_leaf_indices_fractional: Vec<usize> = (0..num_leaves_for_fraction).collect();

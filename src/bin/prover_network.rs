@@ -193,7 +193,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let data_in_n: &[usize] = &[1];
     let data_in_m: &[usize] = &[1024, 2048, 4096, 8192, 16384];
-    let data_fractions = &[DataFraction::Fixed(768)];
+    let data_fractions = &[DataFraction::Fixed(512)];
 
     let num_runs: usize = 1;
     let internal_reps: usize = INTERNAL_REPS;

@@ -359,7 +359,7 @@ pub fn bench_testing<D: Send + Sync>(das_scheme_factory: fn() -> Box<dyn DASSche
     let data_in_n: &[usize] = &[1];
     let data_in_m: &[usize] = &[512, 1024, 2048, 4096, 8192];
     // , 16384, 32768
-    let data_fractions = [DataFraction::Fixed(768)];
+    let data_fractions = [DataFraction::Fixed(512)];
 
     let _ = generate_2d_benchmark_data(
         das_scheme_factory,
