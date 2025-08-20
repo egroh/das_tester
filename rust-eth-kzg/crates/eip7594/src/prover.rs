@@ -1,3 +1,5 @@
+use std::time::Instant;
+use std::collections::HashMap;
 use bls12_381::fixed_base_msm::UsePrecomp;
 use erasure_codes::ReedSolomon;
 use kzg_multi_open::{Prover, ProverInput};
@@ -97,16 +99,20 @@ impl DASContext {
     /// Computes the KZG commitment to the polynomial represented by the blob.
     ///
     /// The matching function in the specs is: https://github.com/ethereum/consensus-specs/blob/13ac373a2c284dc66b48ddd2ef0a10537e4e0de6/specs/deneb/polynomial-commitments.md#blob_to_kzg_commitment
-    pub fn blob_to_kzg_commitment(&self, blob: BlobRef) -> Result<KZGCommitment, Error> {
+    pub fn blob_to_kzg_commitment(&self, blob: BlobRef, metrics: &mut HashMap<String, f64>) -> Result<KZGCommitment, Error> {
+        let deserialize_timer = Instant::now();
         // Deserialize the blob into scalars.
         let scalars = deserialize_blob_to_scalars(blob)?;
+        *metrics.entry("commit_deserialize".to_string()).or_insert(0.0) += deserialize_timer.elapsed().as_secs_f64();
 
+        let compute_timer = Instant::now();
         // Compute commitment
         let commitment = self
             .prover_ctx
             .kzg_multipoint_prover
             .commit(ProverInput::Data(scalars));
 
+        *metrics.entry("commit_compute".to_string()).or_insert(0.0) += compute_timer.elapsed().as_secs_f64();
         // Serialize the commitment.
         Ok(serialize_g1_compressed(&commitment))
     }
@@ -117,18 +123,21 @@ impl DASContext {
     pub fn compute_cells_and_kzg_proofs(
         &self,
         blob: BlobRef,
+        metrics: &mut HashMap<String, f64>,
     ) -> Result<([Cell; CELLS_PER_EXT_BLOB], [KZGProof; CELLS_PER_EXT_BLOB]), Error> {
         #[cfg(feature = "tracing")]
         let _span = tracing::info_span!("compute_cells_and_kzg_proofs").entered();
 
+        let timer = Instant::now();
         // Deserialization
         let scalars = deserialize_blob_to_scalars(blob)?;
+        *metrics.entry("prove_deserialize".to_string()).or_insert(0.0) += timer.elapsed().as_secs_f64();
 
         // Computation
         let (proofs, cells) = self
             .prover_ctx
             .kzg_multipoint_prover
-            .compute_multi_opening_proofs(ProverInput::Data(scalars));
+            .compute_multi_opening_proofs(ProverInput::Data(scalars), metrics);
 
         Ok(serialize_cells_and_proofs(&cells, &proofs))
     }
@@ -157,6 +166,7 @@ impl DASContext {
         &self,
         cell_indices: Vec<CellIndex>,
         cells: Vec<CellRef>,
+        metrics: &mut HashMap<String, f64>,
     ) -> Result<([Cell; CELLS_PER_EXT_BLOB], [KZGProof; CELLS_PER_EXT_BLOB]), Error> {
         // Recover polynomial
         let poly_coeff = recover_polynomial_coeff(&self.prover_ctx.rs, cell_indices, cells)?;
@@ -165,7 +175,7 @@ impl DASContext {
         let (proofs, coset_evaluations) = self
             .prover_ctx
             .kzg_multipoint_prover
-            .compute_multi_opening_proofs(ProverInput::PolyCoeff(poly_coeff.into()));
+            .compute_multi_opening_proofs(ProverInput::PolyCoeff(poly_coeff.into()), metrics);
 
         Ok(serialize_cells_and_proofs(&coset_evaluations, &proofs))
     }

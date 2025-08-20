@@ -66,11 +66,15 @@ pub struct KZG7594EthProofPack {
 // --- DAS Scheme Implementation ---
 
 /// Implements the DAS scheme based on EIP-7594 (PeerDAS).
-pub struct KZG7594Eth {}
+pub struct KZG7594Eth {
+    ctx: DASContext,
+}
 
 impl KZG7594Eth {
     pub fn new() -> Self {
-        Self {}
+        Self {
+            ctx: DASContext::default(),
+        }
     }
 }
 
@@ -109,10 +113,6 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
     ) {
         let mut metrics = HashMap::new();
 
-        let ctx_init_time = Instant::now();
-        let ctx = DASContext::default();
-        metrics.insert("ctx_init".to_string(), ctx_init_time.elapsed().as_secs_f64());
-
         let data_prep_time = Instant::now();
         // 1. Prepare and standardize the input data.
         // Make the scalars vector mutable to add padding.
@@ -132,7 +132,7 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
         // 3. Chunk the data. Since the length is now a multiple of the blob size,
         // this will include all original data plus the new padding.
         let eth_blobs: Vec<_> = scalars.chunks(FIELD_ELEMENTS_PER_BLOB).collect();
-        metrics.insert("data_preparation".to_string(), data_prep_time.elapsed().as_secs_f64());
+
 
         // 2. Initialize vectors to store all generated artifacts.
         let mut all_commitments = Vec::new();
@@ -141,7 +141,8 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
         let mut all_cells: Vec<Box<Cell>> = Vec::new();
         let mut all_proofs = Vec::new();
 
-        let proof_gen_time = Instant::now();
+        metrics.insert("data_preparation".to_string(), data_prep_time.elapsed().as_secs_f64());
+
         // 3. Process each blob to generate its commitment, cells, and proofs.
         for (blob_idx, blob_scalars) in eth_blobs.iter().enumerate() {
             let blob_bytes: Vec<u8> = blob_scalars
@@ -152,13 +153,16 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
                 blob_bytes.try_into().expect("Blob size is incorrect");
 
             // Generate the commitment and the full set of cells and proofs for the blob.
-            let commitment = ctx
-                .blob_to_kzg_commitment(&blob_bytes_arr)
+            let commitment = self.ctx
+                .blob_to_kzg_commitment(&blob_bytes_arr, &mut metrics)
                 .expect("Failed to create commitment");
-            let (cells, proofs) = ctx
-                .compute_cells_and_kzg_proofs(&blob_bytes_arr)
+            
+
+            let (cells, proofs) = self.ctx
+                .compute_cells_and_kzg_proofs(&blob_bytes_arr, &mut metrics)
                 .expect("Failed to compute cells and proofs");
 
+            let artifact_storage_time = Instant::now();
             // Store the generated artifacts.
             all_commitments.push(commitment);
             all_cells.extend(cells.into_iter().map(Box::new)); // Box cells to store them on the heap.
@@ -169,9 +173,9 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
                 all_cell_commitment_indices.push(blob_idx as u64);
                 all_cell_indices.push(cell_idx as u64);
             }
+            *metrics.entry("artifact_storage".to_string()).or_insert(0.0) += artifact_storage_time.elapsed().as_secs_f64();
         }
-        metrics.insert("proof_generation_loop".to_string(), proof_gen_time.elapsed().as_secs_f64());
-
+        
         let packaging_time = Instant::now();
         // 4. Assemble the full proof package.
         let full_pack = KZG7594EthProofPack {
@@ -230,8 +234,6 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
             return true;
         }
 
-        let ctx = DASContext::default();
-
         // The verifier API expects a list of commitments that is the same length as the
         // list of cells. We construct this "expanded" list using our commitment indices.
         let expanded_commitments: Vec<&KZGCommitment> = pack
@@ -245,7 +247,7 @@ impl DASScheme<KZG7594EthProofPack> for KZG7594Eth {
         let proofs_refr: Vec<&KZGProof> = pack.proofs.iter().collect();
 
         // Pass the properly structured data to the verifier.
-        let verification_result = ctx.verify_cell_kzg_proof_batch(
+        let verification_result = self.ctx.verify_cell_kzg_proof_batch(
             expanded_commitments,
             &pack.cell_indices,
             cell_refr,

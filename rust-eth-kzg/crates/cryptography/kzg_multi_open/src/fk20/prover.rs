@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+use std::time::Instant;
 use bls12_381::{fixed_base_msm::UsePrecomp, g1_batch_normalize, traits::*, G1Point, Scalar};
 use polynomial::{domain::Domain, poly_coeff::PolyCoeff};
 
@@ -170,8 +172,9 @@ impl FK20Prover {
     /// The matching function in the specs is: https://github.com/ethereum/consensus-specs/blob/13ac373a2c284dc66b48ddd2ef0a10537e4e0de6/specs/_features/eip7594/polynomial-commitments-sampling.md#compute_cells_and_kzg_proofs
     ///
     /// Returning the opening proofs and the corresponding coset evaluations.
-    pub fn compute_multi_opening_proofs(&self, input: Input) -> (Vec<G1Point>, Vec<Vec<Scalar>>) {
+    pub fn compute_multi_opening_proofs(&self, input: Input, metrics: &mut HashMap<String, f64>) -> (Vec<G1Point>, Vec<Vec<Scalar>>) {
         // Convert data to polynomial coefficients
+        let timer = Instant::now();
         let poly_coeff = match input {
             Input::PolyCoeff(polynomial) => polynomial,
             Input::Data(mut data) => {
@@ -179,8 +182,9 @@ impl FK20Prover {
                 self.poly_domain.ifft_scalars(data)
             }
         };
+        *metrics.entry("prove_ifft".to_string()).or_insert(0.0) += timer.elapsed().as_secs_f64();
 
-        self.compute_multi_opening_proofs_poly_coeff(poly_coeff)
+        self.compute_multi_opening_proofs_poly_coeff(poly_coeff, metrics)
     }
 
     /// Extends the polynomial by computing its coset evaluations
@@ -206,24 +210,34 @@ impl FK20Prover {
     fn compute_multi_opening_proofs_poly_coeff(
         &self,
         polynomial: PolyCoeff,
+        metrics: &mut HashMap<String, f64>,
     ) -> (Vec<G1Point>, Vec<Vec<Scalar>>) {
-        // Compute opening proofs for the polynomial
-        //
+
+        let timer_h_poly = Instant::now();
         let h_poly_commitments =
             compute_h_poly_commitments(&self.batch_toeplitz, polynomial.clone(), self.coset_size);
+        *metrics.entry("fk20_compute_h_poly_commitments".to_string()).or_insert(0.0) += timer_h_poly.elapsed().as_secs_f64();
+
+        let timer_fft_g1 = Instant::now();
         let mut proofs = {
             #[cfg(feature = "tracing")]
             let _span = tracing::info_span!("compute proof from h_poly_commitments").entered();
             self.proof_domain.fft_g1(h_poly_commitments)
         };
+        *metrics.entry("fk20_fft_g1".to_string()).or_insert(0.0) += timer_fft_g1.elapsed().as_secs_f64();
 
-        // Reverse bit order the set of proofs, so that the proofs line up with the
-        // coset evaluations.
+        let timer_reverse_bit_order = Instant::now();
         reverse_bit_order(&mut proofs);
+        *metrics.entry("fk20_reverse_bit_order".to_string()).or_insert(0.0) += timer_reverse_bit_order.elapsed().as_secs_f64();
+
+        let timer_normalize_coset = Instant::now();
+        let normalized_proofs = g1_batch_normalize(&proofs);
+        let coset_evaluations = self.compute_coset_evaluations(polynomial);
+        *metrics.entry("fk20_normalize_compute_coset".to_string()).or_insert(0.0) += timer_normalize_coset.elapsed().as_secs_f64();
 
         (
-            g1_batch_normalize(&proofs),
-            self.compute_coset_evaluations(polynomial),
+            normalized_proofs,
+            coset_evaluations,
         )
     }
 
@@ -267,7 +281,7 @@ mod tests {
         );
 
         let data: Vec<_> = (0..poly_len).map(|i| Scalar::from(i as u64)).collect();
-        let (_, cells) = fk20.compute_multi_opening_proofs(Input::Data(data.clone()));
+        let (_, cells) = fk20.compute_multi_opening_proofs(Input::Data(data.clone()), &mut Default::default());
 
         // Now check that the first set of cells contains the data
         let cells_flattened = cells.into_iter().flatten().collect::<Vec<_>>();
@@ -293,7 +307,7 @@ mod tests {
         let fk20_verifier = FK20Verifier::new(verification_key, num_points_to_open, num_cosets);
 
         let data: Vec<_> = (0..poly_len).map(|i| Scalar::from(i as u64)).collect();
-        let (proofs, cells) = fk20.compute_multi_opening_proofs(Input::Data(data.clone()));
+        let (proofs, cells) = fk20.compute_multi_opening_proofs(Input::Data(data.clone()), &mut Default::default());
 
         let commitment = fk20.commit(Input::Data(data));
 
@@ -328,7 +342,7 @@ mod tests {
             2 * poly_len,
             UsePrecomp::No,
         );
-        let (got_proofs, got_evaluations) = fk20.compute_multi_opening_proofs_poly_coeff(poly);
+        let (got_proofs, got_evaluations) = fk20.compute_multi_opening_proofs_poly_coeff(poly, &mut Default::default());
 
         assert_eq!(got_proofs.len(), expected_proofs.len());
         assert_eq!(got_evaluations.len(), expected_evaluations.len());

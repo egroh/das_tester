@@ -31,7 +31,7 @@ pub static KZG4844RUST_FACTORY: fn() -> Box<dyn DASScheme<FsFrShardedBlobs>> =
     || Box::new(KZG4844Rust {});
 
 pub static KZG7594ETH_FACTORY: fn() -> Box<dyn DASScheme<KZG7594EthProofPack>> =
-    || Box::new(KZG7594Eth {});
+    || Box::new(KZG7594Eth::new());
 
 pub trait DASScheme<ShardedData>: Send + Sync {
     fn prove(
