@@ -355,9 +355,9 @@ where
 
 pub fn bench_testing<D: Send + Sync>(das_scheme_factory: fn() -> Box<dyn DASScheme<D>>) {
     let repetition_number: usize = 1;
-    let internal_reps: usize = 30;
+    let internal_reps: usize = 1;
     let data_in_n: &[usize] = &[1];
-    let data_in_m: &[usize] = &[512, 1024, 2048, 4096, 8192];
+    let data_in_m: &[usize] = &[8192];
     // , 16384, 32768
     let data_fractions = [DataFraction::Fixed(512)];
 
