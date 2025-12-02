@@ -1,12 +1,12 @@
 [package]
-name = "das-tester"
+name = "das_tester"
 version = "0.0.1"
 edition = "2021"
 
 [dependencies]
 rust_kzg_blst = { git = "https://github.com/grandinetech/rust-kzg.git", package = "rust-kzg-blst", features = [], rev = "47ad5ffb088db671922ec3e56b752ecde6d3b755"}
 kzg = { git = "https://github.com/grandinetech/rust-kzg.git", package = "kzg", features = ["rand"], rev = "47ad5ffb088db671922ec3e56b752ecde6d3b755"}
-fast_danksharding = { path = "fast-danksharding/fast-danksharding", package="fast-danksharding"}
+# fast_danksharding = { path = "fast-danksharding/fast-danksharding", package="fast-danksharding", optional = true }
 rust_eth_kzg = { path = "rust-eth-kzg/crates/eip7594", features = ["tracing"]}
 stir = { path = "stir", package="stir"}
 criterion = "0.5.1"
@@ -26,3 +26,5 @@ csv = "1.3.1"
 
 [features]
 parallel = ["stir/parallel"]
+# cuda = ["dep:fast_danksharding"]
+cuda = []

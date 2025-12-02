@@ -1,0 +1,3 @@
+[submodule "icicle"]
+	path = fast-danksharding/icicle
+	url = https://github.com/ingonyama-zk/icicle.git
