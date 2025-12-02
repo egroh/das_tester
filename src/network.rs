@@ -9,15 +9,20 @@ use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpStream};
 /// Represents a network message, which can either be metrics or a proof package.
 #[derive(Encode, Decode, Debug)]
 pub enum NetworkMessage {
+    /// Control message to manage connection/verifier state.
     ControlMessage(ControlMessage),
+    /// Metrics sent from the verifier.
     VerifierMetrics(VerifierMetrics),
+    /// Proof package containing data to be verified.
     ProofPackage(ProofPackage),
 }
 
 /// Represents control messages for the verifier.
 #[derive(Encode, Decode, Debug)]
 pub enum ControlMessage {
+    /// Close the current connection.
     CloseConnection,
+    /// Shutdown the verifier application.
     ShutdownVerifier,
 }
 

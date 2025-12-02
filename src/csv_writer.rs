@@ -59,6 +59,9 @@ pub fn write_single_result_to_csv(
 ) -> Result<(), Box<dyn Error>> {
     let filename = find_existing_valid_filename(base_filename).unwrap_or_else(|| get_next_available_filename(base_filename));
     let path = Path::new(&filename);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     let mut file;
 
     if path.exists() {
@@ -203,7 +206,11 @@ pub fn write_prover_metrics_to_csv(
     }
     headers.extend(metric_headers.into_iter().cloned());
 
-    let file_exists = Path::new(filename).exists();
+    let path = Path::new(filename);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file_exists = path.exists();
 
     let file = OpenOptions::new()
         .write(true)
@@ -244,6 +251,9 @@ pub fn write_raw_times_to_csv(
 ) -> Result<(), Box<dyn Error>> {
     let filename = format!("{}_raw_times.csv", base_filename);
     let path = Path::new(&filename);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     let mut file;
 
     if path.exists() {

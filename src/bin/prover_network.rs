@@ -9,9 +9,11 @@ use das_tester::network::{
 };
 use das_tester::schemes::eip_4844_var::compute_challenge;
 use das_tester::schemes::{
-    DASScheme, FRIROWSCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844ICICLE_FACTORY, KZG4844RUST_FACTORY,
+    DASScheme, FRIROWSCHEME_FACTORY, FRISCHEME_FACTORY, KZG4844RUST_FACTORY,
     KZG7594ETH_FACTORY, STIRSCHEME_FACTORY,
 };
+#[cfg(feature = "cuda")]
+use das_tester::schemes::KZG4844ICICLE_FACTORY;
 use kzg::G1;
 use rust_kzg_blst::types::fr::FsFr;
 use rust_kzg_blst::types::kzg_settings::FsKZGSettings;
@@ -93,7 +95,7 @@ fn network_prove_verify<D: Encode + Decode<()>>(
 
         let scheme_name = das_scheme.name();
         if let Err(e) = write_prover_metrics_to_csv(
-            format!("../tex/tumthesis/figuregenerator2/prover_metrics_{scheme_name}.csv").as_str(),
+            format!("results/prover_metrics_{scheme_name}.csv").as_str(),
             blobs.len(),
             blobs[0].len(),
             generation_time_avg,
@@ -237,7 +239,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             network_prove_verify,
             &stream,
         );
-    } else if scheme_name.eq_ignore_ascii_case("KZG4844ICICLE") {
+    } else if cfg!(feature = "cuda") && scheme_name.eq_ignore_ascii_case("KZG4844ICICLE") {
+        #[cfg(feature = "cuda")]
         generate_2d_benchmark_data(
             KZG4844ICICLE_FACTORY,
             num_runs,

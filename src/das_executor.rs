@@ -125,7 +125,7 @@ fn perform_proving_and_verification<D>(
     das_scheme: &dyn DASScheme<D>,
     blobs: &Vec<Vec<FsFr>>,
     ts: &FsKZGSettings,
-    _: &(),
+    _auxiliary_data: &(),
     data_fraction: &DataFraction,
     internal_reps: usize,
 ) -> (Metrics, bool) {
@@ -141,14 +141,14 @@ fn perform_proving_and_verification<D>(
         fraction_proofs,
         fraction_sharded_data,
         initial_metrics,
-    ) = das_scheme.prove(&blobs, &compute_challenge, &ts, data_fraction);
+    ) = das_scheme.prove(blobs, &compute_challenge, ts, data_fraction);
 
     additional_metrics_vec.push(initial_metrics);
 
     for _ in 0..internal_reps {
         let start_generation = Instant::now();
         let (_, _, _, _, _, _, current_metrics) =
-            das_scheme.prove(&blobs, &compute_challenge, &ts, data_fraction);
+            das_scheme.prove(blobs, &compute_challenge, ts, data_fraction);
         generation_times.push(start_generation.elapsed().as_secs_f64());
         additional_metrics_vec.push(current_metrics);
     }
@@ -176,7 +176,7 @@ fn perform_proving_and_verification<D>(
 
         let scheme_name = das_scheme.name();
         if let Err(e) = write_prover_metrics_to_csv(
-            format!("../tex/tumthesis/figuregenerator2/prover_metrics_{scheme_name}.csv").as_str(),
+            format!("results/prover_metrics_{scheme_name}.csv").as_str(),
             blobs.len(),
             blobs[0].len(),
             generation_time_avg,
@@ -219,7 +219,7 @@ fn perform_proving_and_verification<D>(
         .join(";");
 
     if let Err(e) = write_prover_metrics_to_csv(
-        "../tex/tumthesis/figuregenerator2/prover_metrics.csv",
+        "results/prover_metrics.csv",
         blobs.len(),
         blobs[0].len(),
         0.0,
@@ -312,7 +312,7 @@ where
                                 &*das_scheme,
                                 &blobs,
                                 &ts,
-                                &auxiliary_data,
+                                auxiliary_data,
                                 data_fraction,
                                 internal_reps,
                             );
@@ -334,7 +334,7 @@ where
 
                         let algorithm_name = das_scheme.name();
                         write_single_result_to_csv(
-                            "../tex/tumthesis/figuregenerator2/benchmark",
+                            "results/benchmark",
                             algorithm_name,
                             block_n,
                             block_m,
@@ -365,8 +365,8 @@ pub fn bench_testing<D: Send + Sync>(das_scheme_factory: fn() -> Box<dyn DASSche
         das_scheme_factory,
         repetition_number,
         internal_reps,
-        &data_in_n,
-        &data_in_m,
+        data_in_n,
+        data_in_m,
         &data_fractions,
         perform_proving_and_verification,
         &(),
